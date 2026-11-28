@@ -1,0 +1,29 @@
+ID,invoice_ID,mode,startedAt,durationMs,tokensIn,tokensOut,costUsd,rawText,resultJson,error
+30000000-0000-4000-8000-000000000001,00000000-0000-4000-8000-000000000001,local,2026-09-01T09:00:00Z,88,0,0,0,"Acme Supplies Ltd
+123 Industrial Ave, Springfield
+INVOICE
+Invoice Number: INV-2024-00931
+Invoice Date: 15/03/2024
+Due Date: 14/04/2024
+PO Number: PO-55821
+VAT ID: DE123456789
+From: Acme Supplies Ltd
+Description Qty Unit Price Amount
+Widget A 10 12.50 125.00
+Widget B 5 40.00 200.00
+Service Fee 1 75.00 75.00
+Subtotal: 400.00
+VAT Amount: 76.00
+Grand Total: 476.00 USD","{""invoiceNumber"":""INV-2024-00931"",""invoiceDate"":""2024-03-15"",""dueDate"":""2024-04-14"",""currency"":""USD"",""supplierName"":""Acme Supplies Ltd"",""supplierVatId"":""DE123456789"",""poNumber"":""PO-55821"",""netAmount"":400,""taxAmount"":76,""grossAmount"":476,""items"":[{""description"":""Widget A"",""quantity"":10,""unitPrice"":12.5,""amount"":125,""taxRate"":null,""confidence"":0.85},{""description"":""Widget B"",""quantity"":5,""unitPrice"":40,""amount"":200,""taxRate"":null,""confidence"":0.85},{""description"":""Service Fee"",""quantity"":1,""unitPrice"":75,""amount"":75,""taxRate"":null,""confidence"":0.85}],""fieldConfidence"":{""invoiceNumber"":0.9,""invoiceDate"":0.85,""dueDate"":0.85,""currency"":0.85,""supplierName"":0.9,""supplierVatId"":0.9,""poNumber"":0.9,""netAmount"":0.9,""taxAmount"":0.9,""grossAmount"":0.9},""noTextLayer"":false,""reconciliationOk"":true}",
+30000000-0000-4000-8000-000000000002,00000000-0000-4000-8000-000000000002,local,2026-09-05T14:20:00Z,102,0,0,0,"Globex Services GmbH
+Invoice No. GS-2088
+Rechnungsdatum: 02.05.2024
+Zahlbar bis: 31.05.2024
+USt-IdNr. DE987654321
+PO-77410
+Consulting Hours 25 45.00 1125.00 19%
+Travel Expenses 1 125.00 125.00 19%
+Nettobetrag: 1.250,00
+MwSt (19%): 237,50
+Gesamtbetrag: 1.487,50 EUR","{""invoiceNumber"":""GS-2088"",""invoiceDate"":""2024-05-02"",""dueDate"":""2024-05-31"",""currency"":""EUR"",""supplierName"":""Globex Services GmbH"",""supplierVatId"":""DE987654321"",""poNumber"":""PO-77410"",""netAmount"":1250,""taxAmount"":237.5,""grossAmount"":1487.5,""items"":[{""description"":""Consulting Hours"",""quantity"":25,""unitPrice"":45,""amount"":1125,""taxRate"":19,""confidence"":0.9},{""description"":""Travel Expenses"",""quantity"":1,""unitPrice"":125,""amount"":125,""taxRate"":19,""confidence"":0.75}],""fieldConfidence"":{""invoiceNumber"":0.95,""invoiceDate"":0.9,""dueDate"":0.55,""currency"":0.9,""supplierName"":0.92,""supplierVatId"":0.88,""poNumber"":0.9,""netAmount"":0.95,""taxAmount"":0.95,""grossAmount"":0.95},""noTextLayer"":false,""reconciliationOk"":true}",
+30000000-0000-4000-8000-000000000003,00000000-0000-4000-8000-000000000002,llm,2026-09-05T14:20:05Z,3140,1840,410,0.02,"[vision-parsed - no plain text layer captured separately]","{""invoiceNumber"":""GS-2088"",""invoiceDate"":""2024-05-02"",""dueDate"":""2024-06-01"",""currency"":""EUR"",""supplierName"":""Globex Services GmbH"",""supplierVatId"":""DE987654321"",""poNumber"":""PO-77410"",""netAmount"":1250,""taxAmount"":237.5,""grossAmount"":1487.5,""items"":[{""description"":""Consulting Hours"",""quantity"":25,""unitPrice"":45,""amount"":1125,""taxRate"":19,""confidence"":0.95},{""description"":""Travel Expenses"",""quantity"":1,""unitPrice"":125,""amount"":125,""taxRate"":19,""confidence"":0.9}],""fieldConfidence"":{""invoiceNumber"":0.95,""invoiceDate"":0.9,""dueDate"":0.9,""currency"":0.9,""supplierName"":0.92,""supplierVatId"":0.88,""poNumber"":0.9,""netAmount"":0.95,""taxAmount"":0.95,""grossAmount"":0.95},""sourceSnippets"":{""dueDate"":""Zahlbar bis: 01.06.2024""},""reconciliationOk"":true}",

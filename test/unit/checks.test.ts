@@ -1,0 +1,130 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { buildChecks, categoryStatuses, emptyMaster } from "../../srv/checks.js";
+import { context, invoice, items, master, supplier, NO_DOCS, OPTS } from "./fixtures.js";
+
+const run = (opts: {
+  ctx?: Parameters<typeof context>[0];
+  inv?: Parameters<typeof invoice>[0];
+  m?: Parameters<typeof master>[0] | "empty";
+  docs?: { types: string[]; timesheetHours: number | null };
+  lines?: ReturnType<typeof items>;
+} = {}) => {
+  const ctx = context(opts.ctx);
+  buildChecks(ctx, invoice(opts.inv), opts.lines ?? items(), opts.m === "empty" ? emptyMaster() : master(opts.m), opts.docs ?? NO_DOCS, OPTS);
+  const byKey = (k: string) => ctx.checks.find((c) => c.key === k);
+  return { ctx, byKey, cats: categoryStatuses(ctx) };
+};
+
+test("clean invoice: every header, item and tax check is ok", () => {
+  const { ctx, cats } = run();
+  const bad = ctx.checks.filter((c) => c.status === "error" || c.status === "warn");
+  assert.deepEqual(bad, [], JSON.stringify(bad, null, 1));
+  assert.equal(cats.header, "ok");
+  assert.equal(cats.item, "ok");
+  assert.equal(cats.tax, "ok");
+  assert.deepEqual(ctx.lines.map((l) => l.poItem), ["10", "20"]);
+  for (const c of ctx.checks) assert.ok(["header", "item", "tax", "system"].includes(c.category));
+});
+
+test("SAP down: system error, header still checks the date, master-based checks absent", () => {
+  const { byKey, cats } = run({ ctx: { available: false, error: "destination SAPDCD not found", purchaseOrder: null, poItems: [] }, m: "empty" });
+  assert.equal(byKey("sap")?.status, "error");
+  assert.equal(byKey("sap")?.category, "system");
+  assert.equal(byKey("invoiceDate")?.status, "ok");
+  assert.equal(byKey("vendor"), undefined);
+  assert.equal(cats.system, "error");
+  // Offline checks passing must not read as "header verified".
+  assert.equal(cats.header, "info");
+  assert.equal(cats.tax, "info");
+});
+
+test("header: vendor blocked, supplier missing in company code, wrong assigned vendor", () => {
+  assert.equal(run({ m: { supplier: { ok: true, value: supplier({ postingBlocked: true }) } } }).byKey("vendor")?.status, "error");
+  assert.equal(run({ m: { supplier: { ok: true, value: supplier({ company: null }) } } }).byKey("companyCode")?.status, "error");
+  assert.equal(run({ inv: { supplierNumber: "999999" } }).byKey("vendor")?.status, "error");
+  assert.equal(run({ inv: { supplierName: "Totally Different Corp" } }).byKey("vendor")?.status, "warn");
+  // Supplier master unreachable -> info, not a failure.
+  assert.equal(run({ m: { supplier: { ok: false, error: "404" } } }).byKey("vendor")?.status, "info");
+});
+
+test("header: currency, future date, date before PO, payment terms disagreement, duplicate", () => {
+  assert.equal(run({ inv: { currency: "USD" } }).byKey("currency")?.status, "error");
+  assert.equal(run({ inv: { invoiceDate: "2030-01-01" } }).byKey("invoiceDate")?.status, "error");
+  assert.equal(run({ inv: { invoiceDate: "2024-03-01" } }).byKey("invoiceDate")?.status, "warn");
+  assert.equal(run({ inv: { invoiceDate: null } }).byKey("invoiceDate")?.status, "error");
+  const terms = run({ m: { supplier: { ok: true, value: supplier({ company: { CompanyCode: "1010", PaymentTerms: "0001", paymentBlocked: false, deleted: false } }) } } });
+  assert.equal(terms.byKey("paymentTerms")?.status, "warn");
+  const dup = run({ ctx: { duplicates: [{ SupplierInvoice: "5100000001", FiscalYear: "2024", DocumentDate: "", InvoiceGrossAmount: 1, DocumentCurrency: "EUR", SupplierInvoiceStatus: "5" }] } });
+  assert.equal(dup.byKey("duplicate")?.status, "error");
+});
+
+test("items: price deviation warns, over-invoicing errors, arithmetic mismatch warns", () => {
+  const lines = items();
+  lines[0].unitPrice = 50;
+  lines[0].amount = 1250;
+  const r1 = run({ lines });
+  assert.equal(r1.ctx.lines[0].status, "warn");
+  assert.match(r1.ctx.lines[0].message, /Unit price 50.00 vs PO 45.00/);
+
+  const over = items();
+  over[0].quantity = 30;
+  over[0].amount = 1350;
+  assert.equal(run({ lines: over }).ctx.lines[0].status, "error");
+
+  const arith = items();
+  arith[1].amount = 999;
+  const r3 = run({ lines: arith });
+  assert.match(r3.ctx.lines[1].message, /≠ line amount/);
+  assert.equal(r3.cats.item, "warn");
+});
+
+test("items: invalid cost objects error; unavailable master is info", () => {
+  const bad = run({ m: { glValidity: { ok: true, value: { "61000000": "blocked", "61200000": "ok" } } } });
+  assert.equal(bad.byKey("costObjects")?.status, "error");
+  assert.match(bad.byKey("costObjects")!.message, /61000000 is blocked/);
+  const off = run({ m: { glValidity: { ok: false, error: "no GL service" }, ccValidity: { ok: false, error: "x" } } });
+  assert.equal(off.byKey("costObjects")?.status, "info");
+});
+
+test("items: timesheet hours compared with hour-based lines", () => {
+  assert.equal(run({ docs: { types: ["timesheet"], timesheetHours: 25 } }).byKey("timesheet")?.status, "ok");
+  assert.equal(run({ docs: { types: ["timesheet"], timesheetHours: 20 } }).byKey("timesheet")?.status, "warn");
+});
+
+test("tax: amount mismatch errors, unknown code warns, local fallback is reported", () => {
+  assert.equal(run({ inv: { taxAmount: 200 } }).byKey("taxAmount")?.status, "error");
+  const unknown = run({ m: { taxCodes: { source: "local", codes: {} } } });
+  assert.equal(unknown.byKey("taxCode")?.status, "warn");
+  assert.match(unknown.byKey("taxCode")!.message, /local tax-code table/);
+  assert.equal(unknown.byKey("taxAmount"), undefined); // can't compute without rates
+});
+
+test("tax: GST split rules and intra/inter-state mismatch", () => {
+  const both = run({ inv: { taxLines: [
+    { taxType: "CGST", rate: 9, baseAmount: 1250, taxAmount: 112.5 },
+    { taxType: "IGST", rate: 18, baseAmount: 1250, taxAmount: 225 },
+  ] } });
+  assert.equal(both.byKey("gstSplit")?.status, "error");
+  const uneven = run({ inv: { taxLines: [
+    { taxType: "CGST", rate: 9, baseAmount: 1250, taxAmount: 112.5 },
+    { taxType: "SGST", rate: 9, baseAmount: 1250, taxAmount: 100 },
+  ] } });
+  assert.equal(uneven.byKey("gstSplit")?.status, "warn");
+  const interstate = run({
+    inv: { taxAmount: 225, taxLines: [{ taxType: "CGST", rate: 9, baseAmount: 1250, taxAmount: 112.5 }, { taxType: "SGST", rate: 9, baseAmount: 1250, taxAmount: 112.5 }] },
+    m: { taxCodes: { source: "sap", codes: { V1: { country: "IN", taxCode: "V1", rate: 18, taxType: "IGST", description: "" } } } },
+  });
+  assert.equal(interstate.byKey("taxType")?.status, "error");
+  assert.equal(interstate.byKey("taxAmount")?.status, "ok");
+});
+
+test("tax: supplier tax ID and withholding tax", () => {
+  assert.equal(run().byKey("vatId")?.status, "ok"); // "DE 987654321" normalizes to the master value
+  assert.equal(run({ inv: { supplierVatId: "DE000000000" } }).byKey("vatId")?.status, "warn");
+  const whtNotSubject = run({ inv: { taxLines: [{ taxType: "WHT", rate: 2, baseAmount: 1250, taxAmount: 25 }] } });
+  assert.equal(whtNotSubject.byKey("wht")?.status, "warn");
+  const subject = run({ m: { supplier: { ok: true, value: supplier({ withholdingTax: [{ type: "J1", code: "10", subject: true }] }) } } });
+  assert.equal(subject.byKey("wht")?.status, "ok");
+  assert.match(subject.byKey("wht")!.message, /J1\/10/);
+});

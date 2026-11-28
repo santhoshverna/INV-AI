@@ -1,0 +1,890 @@
+<mvc:View
+  controllerName="invoiceai.ui.controller.App"
+  xmlns="sap.m"
+  xmlns:mvc="sap.ui.core.mvc"
+  xmlns:u="sap.ui.unified"
+  xmlns:core="sap.ui.core"
+  displayBlock="true"
+  height="100%"
+>
+  <Page showHeader="false" class="aiRoot" enableScrolling="false">
+    <VBox class="aiBackdrop" height="100%" fitContainer="true">
+
+      <!-- Hero bar -->
+      <HBox class="aiHero" alignItems="Center" justifyContent="SpaceBetween">
+        <HBox alignItems="Center" class="aiHeroLeft">
+          <core:Icon src="sap-icon://ai" class="aiHeroIcon" />
+          <VBox class="aiHeroText">
+            <Title text="{i18n>heroTitle}" level="H1" class="aiHeroTitle" />
+            <Text text="{view>/roleTagline}" class="aiHeroSubtitle" />
+          </VBox>
+        </HBox>
+        <HBox alignItems="Center" class="aiHeroRight">
+          <ObjectStatus
+            text="{i18n>parsing}"
+            icon="sap-icon://synchronize"
+            visible="{view>/busy}"
+            state="Information"
+            class="aiBusyPill"
+          />
+          <!-- Only users holding several roles get a switcher; everyone else sees a badge. -->
+          <SegmentedButton
+            id="roleSelector"
+            selectedKey="{view>/role}"
+            items="{view>/roles}"
+            selectionChange="onRoleChange"
+            visible="{= ${view>/roles}.length > 1 }"
+            class="aiRoleSelector"
+          >
+            <items>
+              <SegmentedButtonItem key="{view>key}" text="{view>text}" icon="{view>icon}" />
+            </items>
+          </SegmentedButton>
+          <HBox alignItems="Center" class="aiUserChip" visible="{= !!${view>/user} }">
+            <core:Icon src="sap-icon://person-placeholder" class="aiUserIcon" />
+            <VBox>
+              <Text text="{view>/user}" class="aiUserName" />
+              <Text text="{view>/roleLabel}" class="aiUserRole" visible="{= ${view>/roles}.length === 1 }" />
+            </VBox>
+          </HBox>
+          <Button
+            icon="sap-icon://sys-help"
+            type="Transparent"
+            tooltip="{i18n>tourTooltip}"
+            press="onStartTour"
+            class="aiSettingsBtn aiHelpBtn"
+            visible="{= ${view>/screen} === 'dashboard' || ${view>/screen} === 'detail' }"
+          />
+          <Button
+            icon="sap-icon://action-settings"
+            type="Transparent"
+            tooltip="{i18n>settingsTooltip}"
+            press="onOpenSettings"
+            class="aiSettingsBtn"
+          />
+        </HBox>
+      </HBox>
+
+      <!-- ================= No role ================= -->
+      <VBox visible="{= ${view>/screen} === 'noRole' }" class="aiShell aiEmptyState" justifyContent="Center" alignItems="Center">
+        <core:Icon src="sap-icon://locked" class="aiEmptyIcon" />
+        <Text text="{view>/noRoleText}" class="aiEmptyText" textAlign="Center" />
+      </VBox>
+
+      <!-- ================= Dashboard ================= -->
+      <ScrollContainer
+        visible="{= ${view>/screen} === 'dashboard' }"
+        vertical="true"
+        height="100%"
+        class="aiShell aiDashboardScroll"
+      >
+        <VBox class="aiDashboard">
+          <!-- Header: who / what + period + primary action -->
+          <HBox class="aiDashHeader" alignItems="End" justifyContent="SpaceBetween" wrap="Wrap">
+            <VBox class="aiDashHeading">
+              <Text text="{view>/roleLabel}" class="aiEyebrow" />
+              <Title text="{view>/dashboardTitle}" level="H2" class="aiDashTitle" />
+              <Text text="{view>/dashboardSubtitle}" class="aiDashSubtitle" />
+            </VBox>
+            <HBox alignItems="Center" class="aiDashActions">
+              <Select selectedKey="{view>/metricsDays}" change="onMetricsRangeChange" width="11rem" class="aiPeriodSelect">
+                <core:Item key="7" text="{i18n>range7}" />
+                <core:Item key="30" text="{i18n>range30}" />
+                <core:Item key="90" text="{i18n>range90}" />
+                <core:Item key="365" text="{i18n>range365}" />
+              </Select>
+              <u:FileUploader
+                id="fileUploader"
+                class="aiFileUploader aiPrimaryUpload"
+                change="onFileChange"
+                fileType="pdf,png,jpg,jpeg"
+                mimeType="application/pdf,image/png,image/jpeg"
+                buttonOnly="true"
+                icon="sap-icon://upload-to-cloud"
+                buttonText="{i18n>uploadButton}"
+                enabled="{= !${view>/busy} }"
+                visible="{= ${view>/role} === 'Extractor' }"
+              />
+            </HBox>
+          </HBox>
+
+          <!-- Overview: 4 headline figures + secondary strip (srv/metrics.ts) -->
+          <VBox class="aiOverview">
+            <HBox items="{view>/metrics/primary}" class="aiHeadline">
+              <VBox class="aiHeadlineKpi">
+                <customData>
+                  <core:CustomData key="tone" value="{view>tone}" writeToDom="true" />
+                </customData>
+                <HBox alignItems="Center" class="aiHeadlineLabelRow">
+                  <core:Icon src="{view>icon}" class="aiHeadlineIcon" />
+                  <Text text="{view>label}" class="aiHeadlineLabel" />
+                </HBox>
+                <Text text="{view>valueText}" class="aiHeadlineValue" />
+                <Text text="{view>caption}" class="aiHeadlineCaption" />
+              </VBox>
+            </HBox>
+            <HBox items="{view>/metrics/secondary}" wrap="Wrap" class="aiStatStrip">
+              <HBox alignItems="Baseline" class="aiStat">
+                <Text text="{view>valueText}" class="aiStatValue" />
+                <Text text="{view>label}" class="aiStatLabel" />
+              </HBox>
+            </HBox>
+          </VBox>
+
+          <!-- Work queue: filter chips + table -->
+          <Panel class="aiGlassCard aiQueueCard" backgroundDesign="Transparent">
+            <HBox class="aiQueueHead" alignItems="Center" justifyContent="SpaceBetween" wrap="Wrap">
+              <Title text="{view>/tableTitle}" level="H3" class="aiQueueTitle" />
+              <HBox alignItems="Center" class="aiQueueTools">
+                <SearchField
+                  width="17rem"
+                  placeholder="{i18n>searchPlaceholder}"
+                  search="onSearch"
+                  value="{view>/search}"
+                />
+                <Button icon="sap-icon://refresh" type="Transparent" tooltip="{i18n>refresh}" press="onRefreshDashboard" />
+              </HBox>
+            </HBox>
+
+            <!-- Status chips double as the table's filter -->
+            <List items="{view>/tiles}" showSeparators="None" showNoData="false" itemPress="onTilePress" class="aiChips">
+              <CustomListItem type="Active" class="aiChip" tooltip="{view>hint}">
+                <customData>
+                  <core:CustomData key="selected" value="{= ${view>tile} === ${view>/activeTile} ? 'true' : 'false' }" writeToDom="true" />
+                  <core:CustomData key="tone" value="{view>tone}" writeToDom="true" />
+                  <core:CustomData key="empty" value="{= ${view>count} === 0 ? 'true' : 'false' }" writeToDom="true" />
+                </customData>
+                <VBox class="aiChipInner">
+                  <HBox alignItems="Center" class="aiChipTop">
+                    <core:Icon src="{view>icon}" class="aiChipIcon" />
+                    <Text text="{view>label}" class="aiChipLabel" wrapping="false" />
+                  </HBox>
+                  <Text text="{view>count}" class="aiChipCount" />
+                </VBox>
+              </CustomListItem>
+            </List>
+
+            <Table
+              id="invoiceTable"
+              items="{
+                path: '/Invoices',
+                parameters: { $orderby: 'modifiedAt desc', $count: true },
+                suspended: true
+              }"
+              growing="true"
+              growingThreshold="25"
+              growingScrollToLoad="false"
+              class="aiInvoiceTable"
+              updateFinished="onTableUpdated"
+            >
+              <noData>
+                <VBox alignItems="Center" class="aiEmpty">
+                  <core:Icon src="sap-icon://inbox" class="aiEmptyGlyph" />
+                  <Text text="{view>/emptyTitle}" class="aiEmptyTitle" />
+                  <Text text="{view>/tableNoData}" class="aiEmptyHint" textAlign="Center" />
+                </VBox>
+              </noData>
+              <columns>
+                <Column width="22%"><Text text="{i18n>colInvoice}" /></Column>
+                <Column minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colSupplier}" /></Column>
+                <Column minScreenWidth="Desktop" demandPopin="true"><Text text="{i18n>colPo}" /></Column>
+                <Column hAlign="End"><Text text="{i18n>colAmount}" /></Column>
+                <Column><Text text="{i18n>colStatus}" /></Column>
+                <Column minScreenWidth="Desktop" demandPopin="true" visible="{= ${view>/role} !== 'Extractor' }"><Text text="{i18n>colUploadedBy}" /></Column>
+                <Column minScreenWidth="Desktop" demandPopin="true"><Text text="{i18n>colUpdated}" /></Column>
+              </columns>
+              <items>
+                <ColumnListItem type="Navigation" press="onOpenInvoice" class="aiTableRow">
+                  <cells>
+                    <ObjectIdentifier title="{= ${invoiceNumber} || ${fileName} }" text="{fileName}" />
+                    <Text text="{supplierName}" />
+                    <Text text="{poNumber}" />
+                    <ObjectNumber number="{grossAmount}" unit="{currency}" />
+                    <VBox>
+                      <ObjectStatus
+                        text="{path: 'workflowStatus', formatter: '.formatWorkflowText'}"
+                        state="{path: 'workflowStatus', formatter: '.formatWorkflowState'}"
+                        icon="{path: 'workflowStatus', formatter: '.formatWorkflowIcon'}"
+                        inverted="true"
+                      />
+                      <!-- targetType 'any': OData V4 would otherwise convert each part to the
+                           control property's type (string / boolean) before the formatter. -->
+                      <Text
+                        text="{parts: [
+                          {path: 'workflowStatus', targetType: 'any'},
+                          {path: 'sapInvoiceNumber', targetType: 'any'},
+                          {path: 'sapFiscalYear', targetType: 'any'},
+                          {path: 'sapPostingError', targetType: 'any'},
+                          {path: 'lastActionComment', targetType: 'any'}
+                        ], formatter: '.formatRowNote'}"
+                        visible="{parts: [
+                          {path: 'workflowStatus', targetType: 'any'},
+                          {path: 'sapInvoiceNumber', targetType: 'any'},
+                          {path: 'sapFiscalYear', targetType: 'any'},
+                          {path: 'sapPostingError', targetType: 'any'},
+                          {path: 'lastActionComment', targetType: 'any'}
+                        ], formatter: '.hasRowNote'}"
+                        maxLines="2"
+                        class="aiRowNote"
+                      />
+                    </VBox>
+                    <Text text="{createdBy}" />
+                    <Text text="{path: 'modifiedAt', formatter: '.formatDateTime'}" />
+                  </cells>
+                </ColumnListItem>
+              </items>
+            </Table>
+          </Panel>
+
+          <!-- Validator productivity -->
+          <Panel class="aiGlassCard aiProductivity" backgroundDesign="Transparent" visible="{= ${view>/metrics/productivity}.length > 0 }">
+            <Title text="{i18n>productivityTitle}" level="H3" class="aiQueueTitle" />
+            <Table items="{view>/metrics/productivity}" class="aiItemsTable">
+              <columns>
+                <Column><Text text="{i18n>colUser}" /></Column>
+                <Column hAlign="End"><Text text="{i18n>colApproved}" /></Column>
+                <Column hAlign="End"><Text text="{i18n>colRejected}" /></Column>
+                <Column hAlign="End" minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colCorrections}" /></Column>
+                <Column hAlign="End" minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colOverrides}" /></Column>
+                <Column hAlign="End"><Text text="{i18n>colAvgMinutes}" /></Column>
+              </columns>
+              <items>
+                <ColumnListItem>
+                  <cells>
+                    <Text text="{view>user}" />
+                    <Text text="{view>approved}" />
+                    <Text text="{view>rejected}" />
+                    <Text text="{view>corrections}" />
+                    <Text text="{view>overrides}" />
+                    <Text text="{view>avgMinutesText}" />
+                  </cells>
+                </ColumnListItem>
+              </items>
+            </Table>
+          </Panel>
+        </VBox>
+      </ScrollContainer>
+
+      <!-- ================= Detail ================= -->
+      <VBox visible="{= ${view>/screen} === 'detail' }" class="aiShell aiDetailShell" fitContainer="true">
+
+        <Panel class="aiGlassCard aiDetailHeader" backgroundDesign="Transparent">
+          <HBox alignItems="Center" justifyContent="SpaceBetween" wrap="Wrap" class="aiDetailHeaderRow">
+            <HBox alignItems="Center" class="aiDetailHeading">
+              <Button icon="sap-icon://nav-back" type="Transparent" tooltip="{i18n>backToDashboard}" press="onBackToDashboard" class="aiBackBtn" />
+              <VBox>
+                <Title text="{view>/detail/title}" level="H2" class="aiDetailTitle" />
+                <HBox alignItems="Center" class="aiDetailMeta" wrap="Wrap">
+                  <ObjectStatus text="{view>/detail/workflowText}" state="{view>/detail/workflowState}" icon="{view>/detail/workflowIcon}" inverted="true" />
+                  <ObjectStatus text="{view>/status}" state="{view>/statusState}" icon="{view>/statusIcon}" />
+                  <ObjectStatus text="{i18n>autoPostedBadge}" state="Success" icon="sap-icon://process" visible="{= !!${view>/detail/autoPosted} }" />
+                  <ObjectStatus text="{view>/detail/creditsText}" state="{view>/detail/creditsState}" icon="sap-icon://lead" tooltip="{i18n>creditsTooltip}" />
+                  <Text text="{view>/detail/subtitle}" class="aiInvoiceSub" />
+                </HBox>
+              </VBox>
+            </HBox>
+
+            <HBox alignItems="Center" class="aiParseControls" wrap="Wrap">
+              <!-- Extractor -->
+              <SegmentedButton id="modeSelector" selectedKey="{view>/parseMode}" visible="{view>/can/parse}" width="17rem">
+                <items>
+                  <SegmentedButtonItem key="local" text="{i18n>modeLocal}" icon="sap-icon://source-code" />
+                  <SegmentedButtonItem key="llm" text="{i18n>modeLlm}" icon="sap-icon://ai" />
+                </items>
+              </SegmentedButton>
+              <Button text="{i18n>parseButton}" icon="sap-icon://play" press="onParse" busy="{view>/busy}" visible="{view>/can/parse}" />
+              <Button text="{i18n>deleteButton}" icon="sap-icon://delete" type="Transparent" press="onDeleteInvoice" visible="{view>/can/delete}" />
+              <Button text="{i18n>submitButton}" icon="sap-icon://paper-plane" type="Emphasized" press="onSubmit" visible="{view>/can/submit}" class="aiParseButton tourSubmit" />
+
+              <!-- Validator -->
+              <Button text="{i18n>editButton}" icon="sap-icon://edit" press="onEdit" visible="{= ${view>/can/edit} &amp;&amp; !${view>/editing} }" class="tourEdit" />
+              <Button text="{i18n>cancelButton}" press="onCancelEdit" visible="{view>/editing}" />
+              <Button text="{i18n>saveButton}" icon="sap-icon://save" type="Emphasized" press="onSaveCorrections" visible="{view>/editing}" busy="{view>/saving}" />
+              <Button text="{i18n>rejectButton}" icon="sap-icon://decline" type="Reject" press="onReject" visible="{= ${view>/can/reject} &amp;&amp; !${view>/editing} }" class="tourReject" />
+              <Button text="{i18n>approveButton}" icon="sap-icon://accept" type="Accept" press="onApprove" visible="{= ${view>/can/approve} &amp;&amp; !${view>/editing} }" class="tourApprove" />
+
+              <!-- Admin -->
+              <Button text="{i18n>extendCreditsButton}" icon="sap-icon://add-coursebook" press="onExtendCredits" visible="{view>/can/extendCredits}" type="{= ${view>/detail/creditsExhausted} ? 'Emphasized' : 'Transparent' }" />
+
+              <!-- Verifier -->
+              <Button text="{i18n>sendBackButton}" icon="sap-icon://undo" type="Reject" press="onSendBack" visible="{view>/can/sendBack}" class="tourSendBack" />
+              <Button text="{i18n>postButton}" icon="sap-icon://upload-to-cloud" type="Emphasized" press="onPostToSap" visible="{view>/can/post}" busy="{view>/posting}" class="aiParseButton tourPost" />
+            </HBox>
+          </HBox>
+
+          <MessageStrip
+            text="{view>/detail/postedText}"
+            type="Success"
+            showIcon="true"
+            visible="{= !!${view>/detail/postedText} }"
+            class="aiStrip"
+          />
+          <MessageStrip
+            text="{view>/detail/commentText}"
+            type="{view>/detail/commentType}"
+            showIcon="true"
+            visible="{= !!${view>/detail/commentText} }"
+            class="aiStrip"
+          />
+          <MessageStrip
+            text="{view>/detail/postingError}"
+            type="Error"
+            showIcon="true"
+            visible="{= !!${view>/detail/postingError} }"
+            class="aiStrip"
+          />
+          <!-- MSGS returned by ZFI_ODATA_INVOICE_POST_SRV on the last posting attempt -->
+          <VBox items="{view>/detail/sapMessages}" visible="{= ${view>/detail/sapMessages}.length > 0 }">
+            <MessageStrip text="{view>text}" type="{view>state}" showIcon="true" class="aiStrip" />
+          </VBox>
+          <MessageStrip
+            text="{i18n>noTextLayerWarning}"
+            type="Warning"
+            showIcon="true"
+            visible="{view>/noTextLayer}"
+            class="aiStrip"
+          />
+          <MessageStrip
+            text="{= ${view>/reconciliationOk} === true ? ${i18n>reconciliationOk} : ${i18n>reconciliationFail} }"
+            type="{= ${view>/reconciliationOk} === true ? 'Success' : 'Warning' }"
+            showIcon="true"
+            visible="{= ${view>/reconciliationOk} !== null &amp;&amp; ${view>/reconciliationOk} !== undefined }"
+            class="aiStrip"
+          />
+        </Panel>
+
+        <HBox class="aiSplit" fitContainer="true">
+
+          <!-- Left: extracted data / chat / history -->
+          <VBox class="aiDetailInner aiSplitPane" fitContainer="true">
+            <IconTabBar id="detailTabs" class="aiTabBar" expandable="false" stretchContentHeight="true" headerMode="Inline" selectedKey="{view>/tab}">
+              <items>
+                <IconTabFilter key="fields" text="{i18n>fieldsTitle}" icon="sap-icon://list">
+                  <VBox class="aiFieldsTab" fitContainer="true">
+                    <ScrollContainer height="100%" vertical="true" class="aiTabScroll">
+                      <VBox class="aiTabContent">
+                        <MessageStrip text="{i18n>editHint}" type="Information" showIcon="true" visible="{view>/editing}" />
+                        <Panel class="aiGlassCard" backgroundDesign="Transparent">
+                          <List items="{view>/fields}" class="aiFieldList" showSeparators="None">
+                            <CustomListItem class="aiFieldRow">
+                              <customData>
+                                <core:CustomData key="tier" value="{view>confidenceTier}" writeToDom="true" />
+                              </customData>
+                              <HBox justifyContent="SpaceBetween" alignItems="Center" class="aiFieldRowInner">
+                                <VBox class="aiFieldMain">
+                                  <Text text="{view>label}" class="aiFieldLabel" />
+                                  <Text text="{view>value}" class="aiFieldValue" visible="{= !${view>/editing} || (${view>locked} &amp;&amp; !${view>unlocked}) }" />
+                                  <Input
+                                    value="{view>editValue}"
+                                    type="{= ${view>type} === 'number' ? 'Number' : 'Text' }"
+                                    visible="{= ${view>/editing} &amp;&amp; ${view>type} !== 'date' &amp;&amp; (!${view>locked} || ${view>unlocked}) }"
+                                    class="aiFieldInput"
+                                  />
+                                  <DatePicker
+                                    value="{view>editValue}"
+                                    valueFormat="yyyy-MM-dd"
+                                    displayFormat="medium"
+                                    visible="{= ${view>/editing} &amp;&amp; ${view>type} === 'date' &amp;&amp; (!${view>locked} || ${view>unlocked}) }"
+                                    class="aiFieldInput"
+                                  />
+                                  <Text text="{view>overrideText}" visible="{= !!${view>overrideText} }" class="aiOverrideNote" />
+                                </VBox>
+                                <HBox alignItems="Center" class="aiFieldSide">
+                                  <core:Icon src="sap-icon://locked" class="aiLockIcon" visible="{= ${view>/editing} &amp;&amp; ${view>locked} &amp;&amp; !${view>unlocked} }" tooltip="{i18n>lockedTooltip}" />
+                                  <ObjectNumber number="{view>confidencePct}" unit="%" class="aiFieldConfidence" />
+                                  <Button
+                                    icon="sap-icon://unlocked"
+                                    text="{i18n>unlockButton}"
+                                    type="Transparent"
+                                    press="onUnlockField"
+                                    visible="{= ${view>/editing} &amp;&amp; ${view>locked} &amp;&amp; !${view>unlocked} }"
+                                  />
+                                </HBox>
+                              </HBox>
+                            </CustomListItem>
+                          </List>
+                        </Panel>
+
+                        <Panel class="aiGlassCard" backgroundDesign="Transparent" visible="{= ${view>/items}.length > 0 || ${view>/editing} }">
+                          <HBox justifyContent="SpaceBetween" alignItems="Center">
+                            <Title text="{i18n>itemsTitle}" level="H4" class="aiPanelTitle" />
+                            <Button text="{i18n>addLine}" icon="sap-icon://add" type="Transparent" press="onAddLine" visible="{view>/editing}" />
+                          </HBox>
+                          <Table items="{view>/items}" class="aiItemsTable">
+                            <columns>
+                              <Column><Text text="{i18n>colDescription}" /></Column>
+                              <Column hAlign="End" width="13%"><Text text="{i18n>colQty}" /></Column>
+                              <Column width="9%" minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colUnit}" /></Column>
+                              <Column hAlign="End" width="15%"><Text text="{i18n>colUnitPrice}" /></Column>
+                              <Column hAlign="End" width="15%"><Text text="{i18n>colLineAmount}" /></Column>
+                              <Column hAlign="End" width="4.5rem"><Text text="{i18n>colConfidence}" /></Column>
+                              <Column hAlign="Center" width="5.5rem" visible="{view>/editing}"><Text text="" /></Column>
+                            </columns>
+                            <items>
+                              <ColumnListItem>
+                                <cells>
+                                  <VBox>
+                                    <Text text="{view>description}" visible="{= !${view>/editing} }" />
+                                    <Input value="{view>description}" visible="{view>/editing}" editable="{= !${view>locked} || ${view>unlocked} }" />
+                                  </VBox>
+                                  <VBox alignItems="End">
+                                    <Text text="{view>quantity}" visible="{= !${view>/editing} }" />
+                                    <Input value="{view>quantity}" type="Number" textAlign="End" visible="{view>/editing}" editable="{= !${view>locked} || ${view>unlocked} }" />
+                                  </VBox>
+                                  <VBox>
+                                    <Text text="{view>unit}" visible="{= !${view>/editing} }" />
+                                    <Input value="{view>unit}" visible="{view>/editing}" editable="{= !${view>locked} || ${view>unlocked} }" />
+                                  </VBox>
+                                  <VBox alignItems="End">
+                                    <Text text="{view>unitPrice}" visible="{= !${view>/editing} }" />
+                                    <Input value="{view>unitPrice}" type="Number" textAlign="End" visible="{view>/editing}" editable="{= !${view>locked} || ${view>unlocked} }" />
+                                  </VBox>
+                                  <VBox alignItems="End">
+                                    <Text text="{view>amount}" visible="{= !${view>/editing} }" />
+                                    <Input value="{view>amount}" type="Number" textAlign="End" visible="{view>/editing}" editable="{= !${view>locked} || ${view>unlocked} }" />
+                                  </VBox>
+                                  <HBox alignItems="Center" justifyContent="End">
+                                    <core:Icon src="sap-icon://locked" class="aiLockIcon" visible="{= ${view>/editing} &amp;&amp; ${view>locked} &amp;&amp; !${view>unlocked} }" tooltip="{i18n>lockedTooltip}" />
+                                    <Text text="{view>confidenceText}" />
+                                  </HBox>
+                                  <HBox justifyContent="Center">
+                                    <Button icon="sap-icon://unlocked" type="Transparent" press="onUnlockLine" tooltip="{i18n>unlockButton}" visible="{= ${view>locked} &amp;&amp; !${view>unlocked} }" />
+                                    <Button icon="sap-icon://less" type="Transparent" press="onRemoveLine" tooltip="{i18n>removeLine}" visible="{= !${view>locked} || ${view>unlocked} }" />
+                                  </HBox>
+                                </cells>
+                              </ColumnListItem>
+                            </items>
+                          </Table>
+                        </Panel>
+
+                        <Panel class="aiGlassCard" backgroundDesign="Transparent" visible="{= ${view>/taxLines}.length > 0 }">
+                          <Title text="{i18n>taxLinesTitle}" level="H4" class="aiPanelTitle" />
+                          <Table items="{view>/taxLines}" class="aiItemsTable">
+                            <columns>
+                              <Column><Text text="{i18n>colTaxType}" /></Column>
+                              <Column hAlign="End"><Text text="{i18n>colRate}" /></Column>
+                              <Column hAlign="End"><Text text="{i18n>colBase}" /></Column>
+                              <Column hAlign="End"><Text text="{i18n>colTaxAmount}" /></Column>
+                            </columns>
+                            <items>
+                              <ColumnListItem>
+                                <cells>
+                                  <Text text="{view>taxType}" />
+                                  <Text text="{view>rateText}" />
+                                  <Text text="{view>baseText}" />
+                                  <Text text="{view>amountText}" />
+                                </cells>
+                              </ColumnListItem>
+                            </items>
+                          </Table>
+                        </Panel>
+                      </VBox>
+                    </ScrollContainer>
+                  </VBox>
+                </IconTabFilter>
+
+                <IconTabFilter key="chat" text="{i18n>chatTitle}" icon="sap-icon://discussion-2" visible="{view>/can/chat}">
+                  <VBox class="aiChatTab" fitContainer="true">
+                    <ScrollContainer height="100%" vertical="true" class="aiChatScroll" id="chatScroll">
+                      <VBox class="aiChatMessages">
+                        <Text text="{i18n>chatEmpty}" visible="{= ${view>/chatMessages}.length === 0 }" class="aiChatEmpty" />
+                        <List items="{view>/chatMessages}" showSeparators="None" class="aiChatList" showNoData="false">
+                          <CustomListItem class="aiChatBubbleRow">
+                            <customData>
+                              <core:CustomData key="role" value="{view>role}" writeToDom="true" />
+                            </customData>
+                            <HBox class="aiChatRowInner" alignItems="Start">
+                              <core:Icon src="sap-icon://ai" class="aiChatAvatar" visible="{= ${view>role} === 'assistant' }" />
+                              <VBox class="aiChatBubble">
+                                <Text text="{view>text}" class="aiChatText" />
+                                <List items="{path: 'view>toolCalls', templateShareable: false}" visible="{= ${view>toolCalls}.length > 0 }" showSeparators="None" class="aiToolCallList">
+                                  <CustomListItem class="aiToolCallChip">
+                                    <HBox alignItems="Center">
+                                      <core:Icon src="sap-icon://database" class="aiToolCallIcon" />
+                                      <Text text="{view>summary}" class="aiToolCallText" />
+                                    </HBox>
+                                  </CustomListItem>
+                                </List>
+                                <Text text="{view>usageText}" visible="{= !!${view>usageText} }" class="aiChatUsage" />
+                              </VBox>
+                            </HBox>
+                          </CustomListItem>
+                        </List>
+                      </VBox>
+                    </ScrollContainer>
+                    <HBox class="aiChatInputBar" alignItems="Center">
+                      <Input
+                        id="chatInput"
+                        value="{view>/chatDraft}"
+                        placeholder="{i18n>chatPlaceholder}"
+                        submit="onChatSend"
+                        class="aiChatInput"
+                      >
+                        <layoutData>
+                          <FlexItemData growFactor="1" />
+                        </layoutData>
+                      </Input>
+                      <Button
+                        icon="sap-icon://navigation-up-arrow"
+                        press="onChatSend"
+                        busy="{view>/chatBusy}"
+                        tooltip="{i18n>chatSend}"
+                        class="aiChatSendBtn"
+                      />
+                    </HBox>
+                  </VBox>
+                </IconTabFilter>
+
+                <IconTabFilter key="history" text="{i18n>historyTitle}" icon="sap-icon://history">
+                  <VBox class="aiFieldsTab" fitContainer="true">
+                    <ScrollContainer height="100%" vertical="true" class="aiTabScroll">
+                      <VBox class="aiTabContent">
+                        <List items="{view>/events}" showSeparators="None" class="aiTimeline" noDataText="{i18n>historyEmpty}">
+                          <CustomListItem class="aiTimelineItem">
+                            <customData>
+                              <core:CustomData key="tone" value="{view>tone}" writeToDom="true" />
+                            </customData>
+                            <HBox alignItems="Start" class="aiTimelineRow">
+                              <core:Icon src="{view>icon}" class="aiTimelineIcon" />
+                              <VBox class="aiTimelineBody">
+                                <Text text="{view>title}" class="aiTimelineTitle" />
+                                <Text text="{view>meta}" class="aiTimelineMeta" />
+                                <Text text="{view>comment}" visible="{= !!${view>comment} }" class="aiTimelineComment" />
+                              </VBox>
+                            </HBox>
+                          </CustomListItem>
+                        </List>
+                      </VBox>
+                    </ScrollContainer>
+                  </VBox>
+                </IconTabFilter>
+              </items>
+            </IconTabBar>
+          </VBox>
+
+          <!-- Right: original document or live SAP data -->
+          <VBox class="aiSidePane aiSplitPane" fitContainer="true">
+            <HBox alignItems="Center" justifyContent="SpaceBetween" class="aiSideToolbar">
+              <SegmentedButton selectedKey="{view>/sidePane}" selectionChange="onSidePaneChange" items="{view>/sidePanes}" class="aiSidePaneSwitch" width="{= ${view>/sidePanes}.length > 2 ? '25rem' : '17rem' }">
+                <items>
+                  <SegmentedButtonItem key="{view>key}" text="{view>text}" icon="{view>icon}" />
+                </items>
+              </SegmentedButton>
+              <HBox alignItems="Center" visible="{= ${view>/sidePane} === 'sap' }">
+                <Text text="{view>/sap/fetchedText}" class="aiTileHint" />
+                <Button icon="sap-icon://refresh" type="Transparent" tooltip="{i18n>refresh}" press="onRefreshSap" busy="{view>/sap/loading}" />
+              </HBox>
+            </HBox>
+
+            <!-- Document preview -->
+            <VBox visible="{= ${view>/sidePane} === 'document' }" class="aiDocWrap" fitContainer="true">
+              <core:HTML id="docPreview" preferDOM="false" sanitizeContent="false" />
+            </VBox>
+
+            <!-- Supporting documents -->
+            <VBox visible="{= ${view>/sidePane} === 'docs' }" class="aiDocsPane" fitContainer="true">
+              <HBox alignItems="Center" class="aiDocsToolbar" visible="{view>/can/docEdit}" wrap="Wrap">
+                <Select selectedKey="{view>/docUploadType}" width="11rem">
+                  <core:Item key="" text="{i18n>docTypeAuto}" />
+                  <core:Item key="po" text="{i18n>docType_po}" />
+                  <core:Item key="contract" text="{i18n>docType_contract}" />
+                  <core:Item key="timesheet" text="{i18n>docType_timesheet}" />
+                  <core:Item key="approvalEmail" text="{i18n>docType_approvalEmail}" />
+                  <core:Item key="other" text="{i18n>docType_other}" />
+                </Select>
+                <u:FileUploader
+                  id="docUploader"
+                  change="onDocFileChange"
+                  buttonOnly="true"
+                  multiple="true"
+                  icon="sap-icon://attachment"
+                  buttonText="{i18n>addDocument}"
+                  fileType="pdf,png,jpg,jpeg,eml,txt,msg"
+                  enabled="{= !${view>/docBusy} }"
+                />
+                <BusyIndicator size="1rem" visible="{view>/docBusy}" />
+              </HBox>
+              <List items="{view>/documents}" showSeparators="None" class="aiCheckList" noDataText="{i18n>docsEmpty}">
+                <CustomListItem class="aiCheckRow">
+                  <customData>
+                    <core:CustomData key="status" value="{= ${view>ID} === ${view>/docPreviewId} ? 'ok' : 'info' }" writeToDom="true" />
+                  </customData>
+                  <HBox alignItems="Center" justifyContent="SpaceBetween" class="aiCheckInner" wrap="Wrap">
+                    <HBox alignItems="Center">
+                      <core:Icon src="{view>icon}" class="aiCheckIcon" />
+                      <VBox class="aiCheckBody">
+                        <Link text="{view>fileName}" press="onPreviewDoc" />
+                        <Text text="{view>meta}" class="aiCheckMessage" />
+                      </VBox>
+                    </HBox>
+                    <HBox alignItems="Center">
+                      <Select selectedKey="{view>docType}" change="onDocTypeChange" enabled="{view>/can/docEdit}" width="10rem">
+                        <core:Item key="po" text="{i18n>docType_po}" />
+                        <core:Item key="contract" text="{i18n>docType_contract}" />
+                        <core:Item key="timesheet" text="{i18n>docType_timesheet}" />
+                        <core:Item key="approvalEmail" text="{i18n>docType_approvalEmail}" />
+                        <core:Item key="other" text="{i18n>docType_other}" />
+                      </Select>
+                      <Button icon="sap-icon://delete" type="Transparent" press="onRemoveDoc" visible="{view>/can/docEdit}" tooltip="{i18n>removeDocument}" />
+                    </HBox>
+                  </HBox>
+                </CustomListItem>
+              </List>
+              <VBox class="aiDocWrap aiDocsPreview" fitContainer="true" visible="{= !!${view>/docPreviewId} }">
+                <core:HTML id="docsPreview" preferDOM="false" sanitizeContent="false" />
+              </VBox>
+            </VBox>
+
+            <!-- SAP data -->
+            <ScrollContainer visible="{= ${view>/sidePane} === 'sap' }" vertical="true" height="100%" class="aiTabScroll aiSapScroll">
+              <VBox class="aiSapContent">
+                <HBox justifyContent="Center" visible="{view>/sap/loading}" class="aiSapLoading">
+                  <BusyIndicator text="{i18n>sapLoading}" />
+                </HBox>
+
+                <VBox visible="{= ${view>/sap/loaded} &amp;&amp; !${view>/sap/loading} }">
+                  <!-- Category summary (header / items / tax) -->
+                  <HBox items="{view>/sap/categories}" wrap="Wrap" class="aiCatSummary">
+                    <ObjectStatus title="{view>label}" text="{view>text}" state="{view>state}" icon="{view>icon}" inverted="true" class="aiCatStatus" />
+                  </HBox>
+
+                  <!-- AI predictions (Verifier) -->
+                  <Panel class="aiGlassCard aiSapCard tourPredictions" backgroundDesign="Transparent" visible="{view>/can/sap}">
+                    <HBox justifyContent="SpaceBetween" alignItems="Center" wrap="Wrap">
+                      <Title text="{i18n>predictionsTitle}" level="H4" class="aiPanelTitle" />
+                      <HBox alignItems="Center">
+                        <Text text="{view>/sap/predictedText}" class="aiTileHint" />
+                        <Button text="{i18n>predictButton}" icon="sap-icon://ai" press="onPredict" busy="{view>/predicting}" visible="{view>/can/post}" />
+                      </HBox>
+                    </HBox>
+                    <HBox wrap="Wrap" class="aiFacts">
+                      <VBox class="aiFact">
+                        <Text text="{i18n>predVendor}" class="aiFieldLabel" />
+                        <Input value="{view>/sap/vendorInput}" editable="{view>/can/post}" width="10rem" />
+                        <Text text="{view>/sap/vendorHint}" class="aiCheckMessage" />
+                      </VBox>
+                      <VBox class="aiFact">
+                        <Text text="{i18n>predPo}" class="aiFieldLabel" />
+                        <Input value="{view>/sap/poInput}" editable="{view>/can/post}" width="10rem" />
+                        <HBox alignItems="Center">
+                          <Text text="{view>/sap/poHint}" class="aiCheckMessage" />
+                          <Button text="{i18n>applyButton}" type="Transparent" press="onApplyPredictedPo" visible="{= ${view>/can/post} &amp;&amp; !!${view>/sap/predictedPo} }" />
+                        </HBox>
+                      </VBox>
+                      <VBox class="aiFact" justifyContent="End">
+                        <Button text="{i18n>savePostingData}" icon="sap-icon://save" press="onSavePostingData" visible="{view>/can/post}" />
+                      </VBox>
+                    </HBox>
+                    <VBox items="{view>/sap/predictionNotes}" visible="{= ${view>/sap/predictionNotes}.length > 0 }" class="aiPredNotes">
+                      <HBox alignItems="Start">
+                        <core:Icon src="sap-icon://hint" class="aiLockIcon" />
+                        <Text text="{view>text}" class="aiCheckMessage" />
+                      </HBox>
+                    </VBox>
+                  </Panel>
+
+                  <!-- Checks -->
+                  <List items="{view>/sap/checks}" showSeparators="None" class="aiCheckList">
+                    <CustomListItem class="aiCheckRow">
+                      <customData>
+                        <core:CustomData key="status" value="{view>status}" writeToDom="true" />
+                      </customData>
+                      <HBox alignItems="Start" class="aiCheckInner">
+                        <core:Icon src="{view>icon}" class="aiCheckIcon" />
+                        <VBox class="aiCheckBody">
+                          <HBox justifyContent="SpaceBetween" wrap="Wrap">
+                            <Text text="{view>title}" class="aiCheckLabel" />
+                            <Text text="{view>compare}" class="aiCheckCompare" visible="{= !!${view>compare} }" />
+                          </HBox>
+                          <Text text="{view>message}" class="aiCheckMessage" />
+                        </VBox>
+                      </HBox>
+                    </CustomListItem>
+                  </List>
+
+                  <!-- PO header -->
+                  <Panel class="aiGlassCard aiSapCard" backgroundDesign="Transparent" visible="{= !!${view>/sap/purchaseOrder} }">
+                    <Title text="{view>/sap/poTitle}" level="H4" class="aiPanelTitle" />
+                    <HBox items="{view>/sap/poFacts}" wrap="Wrap" class="aiFacts">
+                      <VBox class="aiFact">
+                        <Text text="{view>label}" class="aiFieldLabel" />
+                        <Text text="{view>value}" class="aiFieldValue" />
+                      </VBox>
+                    </HBox>
+                  </Panel>
+
+                  <!-- PO items with GR / invoiced / open quantities -->
+                  <Panel class="aiGlassCard aiSapCard" backgroundDesign="Transparent" visible="{= ${view>/sap/poItems}.length > 0 }">
+                    <Title text="{i18n>sapPoItems}" level="H4" class="aiPanelTitle" />
+                    <Table items="{view>/sap/poItems}" class="aiItemsTable">
+                      <columns>
+                        <Column width="3rem"><Text text="{i18n>colItem}" /></Column>
+                        <Column><Text text="{i18n>colDescription}" /></Column>
+                        <Column hAlign="End" minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colOrdered}" /></Column>
+                        <Column hAlign="End" minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colReceived}" /></Column>
+                        <Column hAlign="End" minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colInvoiced}" /></Column>
+                        <Column hAlign="End"><Text text="{i18n>colOpen}" /></Column>
+                        <Column hAlign="End"><Text text="{i18n>colUnitPrice}" /></Column>
+                      </columns>
+                      <items>
+                        <ColumnListItem>
+                          <cells>
+                            <Text text="{view>PurchaseOrderItem}" />
+                            <VBox>
+                              <Text text="{view>text}" />
+                              <Text text="{view>sub}" class="aiInvoiceSub" />
+                            </VBox>
+                            <Text text="{view>orderedText}" />
+                            <Text text="{view>receivedText}" />
+                            <Text text="{view>invoicedText}" />
+                            <ObjectNumber number="{view>openText}" state="{= ${view>openQty} > 0 ? 'Success' : 'Error' }" />
+                            <Text text="{view>priceText}" />
+                          </cells>
+                        </ColumnListItem>
+                      </items>
+                    </Table>
+                  </Panel>
+
+                  <!-- Invoice line -> PO item assignment (used for posting) -->
+                  <Panel class="aiGlassCard aiSapCard tourLines" backgroundDesign="Transparent" visible="{= ${view>/sap/lines}.length > 0 }">
+                    <Title text="{i18n>sapLineMatch}" level="H4" class="aiPanelTitle" />
+                    <Table items="{view>/sap/lines}" class="aiItemsTable">
+                      <columns>
+                        <Column><Text text="{i18n>colInvoiceLine}" /></Column>
+                        <Column width="9rem"><Text text="{i18n>colPoItem}" /></Column>
+                        <Column width="8rem" minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colGlAccount}" /></Column>
+                        <Column width="8rem" minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colCostCenter}" /></Column>
+                        <Column minScreenWidth="Desktop" demandPopin="true"><Text text="{i18n>colItemText}" /></Column>
+                        <Column minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colCheck}" /></Column>
+                      </columns>
+                      <items>
+                        <ColumnListItem>
+                          <cells>
+                            <VBox>
+                              <Text text="{view>description}" />
+                              <Text text="{view>sub}" class="aiInvoiceSub" />
+                            </VBox>
+                            <Select
+                              selectedKey="{view>poItem}"
+                              items="{path: 'view>/sap/poItemOptions', templateShareable: false}"
+                              enabled="{view>/can/post}"
+                              width="100%"
+                              forceSelection="false"
+                            >
+                              <core:Item key="{view>key}" text="{view>text}" />
+                            </Select>
+                            <VBox>
+                              <Input value="{view>glAccount}" editable="{view>/can/post}" />
+                              <Text text="{view>glHint}" class="aiCheckMessage" />
+                            </VBox>
+                            <VBox>
+                              <Input value="{view>costCenter}" editable="{view>/can/post}" />
+                              <Text text="{view>ccHint}" class="aiCheckMessage" />
+                            </VBox>
+                            <Input value="{view>itemText}" editable="{view>/can/post}" maxLength="50" />
+                            <ObjectStatus text="{view>message}" state="{view>state}" icon="{view>icon}" />
+                          </cells>
+                        </ColumnListItem>
+                      </items>
+                    </Table>
+                  </Panel>
+
+                  <!-- Possible duplicates -->
+                  <Panel class="aiGlassCard aiSapCard" backgroundDesign="Transparent" visible="{= ${view>/sap/duplicates}.length > 0 }">
+                    <Title text="{i18n>sapDuplicates}" level="H4" class="aiPanelTitle" />
+                    <List items="{view>/sap/duplicates}" showSeparators="Inner">
+                      <StandardListItem title="{view>title}" description="{view>description}" icon="sap-icon://warning" />
+                    </List>
+                  </Panel>
+                </VBox>
+              </VBox>
+            </ScrollContainer>
+          </VBox>
+        </HBox>
+      </VBox>
+    </VBox>
+
+    <dependents>
+      <Dialog
+        id="settingsDialog"
+        title="{i18n>settingsTitle}"
+        contentWidth="26rem"
+        class="aiSettingsDialog"
+      >
+        <content>
+          <VBox class="aiSettingsContent">
+            <Title text="{i18n>settingsModelSection}" level="H4" class="aiPanelTitle" />
+            <Text text="{i18n>settingsModelHint}" class="aiSettingsHint" />
+            <Select
+              id="modelSelect"
+              selectedKey="{view>/settingsModel}"
+              items="{view>/modelOptions}"
+              class="aiSettingsModelSelect"
+            >
+              <core:Item key="{view>key}" text="{view>text}" />
+            </Select>
+
+            <Title text="{i18n>settingsRulesSection}" level="H4" class="aiPanelTitle aiSettingsSectionSpacer" />
+            <Label text="{i18n>settingsThreshold}" labelFor="thresholdInput" />
+            <StepInput id="thresholdInput" value="{view>/settingsRules/thresholdPct}" min="50" max="100" step="1" width="10rem" description="%" />
+            <CheckBox text="{i18n>settingsAutoPost}" selected="{view>/settingsRules/autoPostEnabled}" />
+            <Label text="{i18n>settingsAutoPostMax}" labelFor="autoPostMaxInput" />
+            <Input id="autoPostMaxInput" value="{view>/settingsRules/autoPostMaxAmount}" type="Number" width="10rem" enabled="{view>/settingsRules/autoPostEnabled}" />
+            <Label text="{i18n>settingsCredits}" labelFor="creditsInput" />
+            <Input id="creditsInput" value="{view>/settingsRules/creditsPerUsd}" type="Number" width="10rem" />
+            <Label text="{i18n>settingsInvoiceCreditLimit}" labelFor="invoiceCreditLimitInput" />
+            <Input id="invoiceCreditLimitInput" value="{view>/settingsRules/invoiceCreditLimit}" type="Number" width="10rem" enabled="{view>/isAdmin}" description="{i18n>settingsInvoiceCreditLimitHint}" />
+
+            <Title text="{i18n>settingsThemeSection}" level="H4" class="aiPanelTitle aiSettingsSectionSpacer" />
+            <Text text="{i18n>settingsThemeHint}" class="aiSettingsHint" />
+            <SegmentedButton
+              id="themeSelector"
+              selectedKey="{view>/themeMode}"
+              selectionChange="onThemeChange"
+              class="aiSettingsThemeSelect"
+            >
+              <items>
+                <SegmentedButtonItem key="dark" text="{i18n>themeDark}" icon="sap-icon://dark-mode" />
+                <SegmentedButtonItem key="light" text="{i18n>themeLight}" icon="sap-icon://light-mode" />
+              </items>
+            </SegmentedButton>
+          </VBox>
+        </content>
+        <beginButton>
+          <Button text="{i18n>settingsSave}" type="Emphasized" press="onSaveSettings" busy="{view>/settingsBusy}" />
+        </beginButton>
+        <endButton>
+          <Button text="{i18n>settingsCancel}" press="onCancelSettings" />
+        </endButton>
+      </Dialog>
+
+      <!-- Shared comment / reason prompt for submit, approve, reject, send back -->
+      <Dialog id="commentDialog" title="{view>/prompt/title}" contentWidth="28rem" class="aiSettingsDialog">
+        <content>
+          <VBox class="aiSettingsContent">
+            <Text text="{view>/prompt/text}" class="aiSettingsHint" />
+            <TextArea
+              value="{view>/prompt/value}"
+              placeholder="{view>/prompt/placeholder}"
+              rows="4"
+              width="100%"
+              maxLength="1000"
+              valueLiveUpdate="true"
+            />
+          </VBox>
+        </content>
+        <beginButton>
+          <Button
+            text="{view>/prompt/confirm}"
+            type="{view>/prompt/confirmType}"
+            press="onPromptConfirm"
+            enabled="{= !${view>/prompt/required} || !!${view>/prompt/value}.trim() }"
+          />
+        </beginButton>
+        <endButton>
+          <Button text="{i18n>cancelButton}" press="onPromptCancel" />
+        </endButton>
+      </Dialog>
+    </dependents>
+  </Page>
+</mvc:View>

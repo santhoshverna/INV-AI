@@ -1,0 +1,6 @@
+ID,createdAt,createdBy,invoice_ID,action,fromStatus,toStatus,role,comment
+40000000-0000-4000-8000-000000000001,2026-09-01T09:00:00Z,extractor,00000000-0000-4000-8000-000000000001,upload,,draft,Extractor,acme-invoice-00931.pdf
+40000000-0000-4000-8000-000000000002,2026-09-01T09:05:00Z,extractor,00000000-0000-4000-8000-000000000001,submit,draft,pendingValidation,Extractor,
+40000000-0000-4000-8000-000000000003,2026-09-05T14:20:00Z,extractor,00000000-0000-4000-8000-000000000002,upload,,draft,Extractor,globex-services-inv-2088.pdf
+40000000-0000-4000-8000-000000000004,2026-09-05T14:25:00Z,extractor,00000000-0000-4000-8000-000000000002,submit,draft,pendingValidation,Extractor,
+40000000-0000-4000-8000-000000000005,2026-09-06T10:00:00Z,validator,00000000-0000-4000-8000-000000000002,approve,pendingValidation,pendingVerification,Validator,Checked against the PDF - all fields correct.

@@ -1,0 +1,20 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ES2022",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "forceConsistentCasingInFileNames": true,
+    "strict": true,
+    "skipLibCheck": true,
+    "allowJs": false,
+    "noEmit": true,
+    "rootDir": "webapp",
+    "baseUrl": "webapp",
+    "paths": {
+      "invoiceai/ui/*": ["./*"]
+    },
+    "types": ["@sapui5/types"]
+  },
+  "include": ["webapp/**/*.ts"]
+}

@@ -1,0 +1,1726 @@
+/* ==========================================================================
+   Invoice AI - "AI lab" theme layer on top of sap_horizon / sap_horizon_dark.
+   Approach: an animated gradient backdrop + glassmorphism panels, built with
+   plain CSS on top of standard sap.m controls (per the project's design
+   guidance - no heavy custom controls). Every animation below is gated
+   behind prefers-reduced-motion at the bottom of the file.
+
+   All neutral (text/surface/border) colors are CSS custom properties so the
+   whole layer can be re-themed for light mode without duplicating every
+   rule - see the "Light theme" override block right below, keyed off the
+   "sapUiTheme-sap_horizon" class UI5's core Theming module puts on <html>
+   when the Settings dialog's Light option is selected (confirmed live via
+   sap/ui/core/Theming#setTheme - it toggles that class, not a data
+   attribute). Accent colors (purple/cyan/pink) and confidence colors
+   (green/amber/red) stay constant across both themes - only the neutrals
+   that were previously hardcoded to rgba(255,255,255,X) need a light
+   counterpart.
+   ========================================================================== */
+
+:root {
+  --ai-accent: #7c5cff;
+  --ai-accent-2: #22d3ee;
+  --ai-accent-3: #ff5ca8;
+  --ai-conf-high: #22c55e;
+  --ai-conf-med: #f5a524;
+  --ai-conf-low: #f43f5e;
+
+  --ai-bg-page: #0b0d17;
+  --ai-glass-bg: rgba(255, 255, 255, 0.05);
+  --ai-glass-border: rgba(255, 255, 255, 0.12);
+
+  --ai-text-1: #ffffff;
+  --ai-text-2: rgba(255, 255, 255, 0.9);
+  --ai-text-3: rgba(255, 255, 255, 0.85);
+  --ai-text-4: rgba(255, 255, 255, 0.75);
+  --ai-text-5: rgba(255, 255, 255, 0.6);
+  --ai-text-6: rgba(255, 255, 255, 0.55);
+  --ai-text-7: rgba(255, 255, 255, 0.5);
+  --ai-text-8: rgba(255, 255, 255, 0.45);
+  --ai-text-9: rgba(255, 255, 255, 0.35);
+  --ai-text-10: rgba(255, 255, 255, 0.18);
+
+  --ai-surface-1: rgba(255, 255, 255, 0.03);
+  --ai-surface-1-hover: rgba(255, 255, 255, 0.08);
+  --ai-surface-2: rgba(255, 255, 255, 0.06);
+
+  --ai-border-soft: rgba(255, 255, 255, 0.25);
+  --ai-hero-title-from: #ffffff;
+
+  --ai-scroll-thumb-ff: rgba(255, 255, 255, 0.25);
+  --ai-scroll-thumb: rgba(255, 255, 255, 0.2);
+  --ai-scroll-thumb-hover: rgba(255, 255, 255, 0.35);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Light theme                                                              */
+/* ---------------------------------------------------------------------- */
+
+html.sapUiTheme-sap_horizon {
+  --ai-bg-page: #eef1f7;
+  --ai-glass-bg: rgba(255, 255, 255, 0.55);
+  --ai-glass-border: rgba(15, 23, 42, 0.1);
+
+  --ai-text-1: #14171f;
+  --ai-text-2: rgba(15, 23, 42, 0.88);
+  --ai-text-3: rgba(15, 23, 42, 0.82);
+  --ai-text-4: rgba(15, 23, 42, 0.7);
+  --ai-text-5: rgba(15, 23, 42, 0.62);
+  --ai-text-6: rgba(15, 23, 42, 0.58);
+  --ai-text-7: rgba(15, 23, 42, 0.52);
+  --ai-text-8: rgba(15, 23, 42, 0.45);
+  --ai-text-9: rgba(15, 23, 42, 0.38);
+  --ai-text-10: rgba(15, 23, 42, 0.18);
+
+  --ai-surface-1: rgba(15, 23, 42, 0.035);
+  --ai-surface-1-hover: rgba(15, 23, 42, 0.07);
+  --ai-surface-2: rgba(15, 23, 42, 0.045);
+
+  --ai-border-soft: rgba(15, 23, 42, 0.18);
+  --ai-hero-title-from: #14171f;
+
+  --ai-scroll-thumb-ff: rgba(15, 23, 42, 0.22);
+  --ai-scroll-thumb: rgba(15, 23, 42, 0.18);
+  --ai-scroll-thumb-hover: rgba(15, 23, 42, 0.32);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Backdrop                                                                */
+/* ---------------------------------------------------------------------- */
+
+.aiRoot,
+.aiRoot .sapMPage,
+.aiRoot .sapMPageBg {
+  background: transparent !important;
+}
+
+.aiBackdrop {
+  position: relative;
+  overflow: hidden;
+  background: var(--ai-bg-page);
+}
+
+.aiBackdrop::before {
+  content: "";
+  position: absolute;
+  inset: -20%;
+  z-index: 0;
+  background:
+    radial-gradient(40% 35% at 15% 20%, rgba(124, 92, 255, 0.35), transparent 60%),
+    radial-gradient(35% 30% at 85% 15%, rgba(34, 211, 238, 0.28), transparent 60%),
+    radial-gradient(45% 40% at 60% 90%, rgba(255, 92, 168, 0.22), transparent 60%);
+  filter: blur(40px);
+  animation: aiAurora 24s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+
+@keyframes aiAurora {
+  0%   { transform: translate3d(0, 0, 0) scale(1); }
+  50%  { transform: translate3d(2%, -3%, 0) scale(1.08); }
+  100% { transform: translate3d(-3%, 2%, 0) scale(1.03); }
+}
+
+.aiShell,
+.aiHero {
+  position: relative;
+  z-index: 1;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Glass card                                                              */
+/* ---------------------------------------------------------------------- */
+
+.aiGlassCard.sapMPanel {
+  background: var(--ai-glass-bg) !important;
+  border: 1px solid var(--ai-glass-border) !important;
+  border-radius: 16px !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  margin-bottom: 0.75rem;
+  overflow: hidden;
+}
+
+.aiGlassCard .sapMPanelContent {
+  padding: 1rem;
+}
+
+.aiPanelTitle {
+  color: var(--ai-text-3);
+  margin-bottom: 0.5rem;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Hero bar                                                                 */
+/* ---------------------------------------------------------------------- */
+
+.aiHero {
+  padding: 1.25rem 1.5rem;
+}
+
+.aiHeroIcon {
+  font-size: 2rem;
+  color: var(--ai-accent-2);
+  margin-right: 0.75rem;
+  filter: drop-shadow(0 0 12px rgba(34, 211, 238, 0.6));
+}
+
+.aiHeroTitle {
+  background: linear-gradient(90deg, var(--ai-hero-title-from), var(--ai-accent-2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.aiHeroSubtitle {
+  color: var(--ai-text-6);
+}
+
+.aiBusyPill {
+  animation: aiPulse 1.6s ease-in-out infinite;
+}
+
+.aiHeroRight {
+  gap: 0.5rem;
+}
+
+.aiSettingsBtn.sapMBtn {
+  color: var(--ai-text-5) !important;
+}
+
+.aiSettingsBtn.sapMBtn:hover {
+  color: var(--ai-accent-2) !important;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Settings dialog                                                          */
+/* ---------------------------------------------------------------------- */
+
+.aiSettingsContent {
+  gap: 0.4rem;
+}
+
+.aiSettingsHint {
+  color: var(--ai-text-7);
+  font-size: 0.8rem;
+  margin-bottom: 0.5rem;
+}
+
+.aiSettingsModelSelect,
+.aiSettingsThemeSelect {
+  width: 100%;
+}
+
+.aiSettingsSectionSpacer {
+  margin-top: 1rem;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Layout                                                                   */
+/* ---------------------------------------------------------------------- */
+
+.aiShell {
+  padding: 0 1.5rem 1.5rem;
+  gap: 1rem;
+  align-items: stretch;
+  /* fitContainer alone doesn't give aiShell flex-grow within aiBackdrop's
+     column layout - without this it's sized to its own content height
+     instead of filling the space left after aiHero (confirmed via computed
+     styles: flex-grow was 0, height was ~454px in an 864px viewport). */
+  flex: 1;
+  min-height: 0;
+}
+
+.aiSidebar {
+  width: 340px;
+  min-width: 340px;
+  gap: 0.75rem;
+}
+
+.aiDetail {
+  flex: 1;
+  min-width: 0;
+}
+
+.aiDetailInner {
+  gap: 0.75rem;
+  height: 100%;
+}
+
+.aiTabBar {
+  flex: 1;
+  background: transparent !important;
+  height: 100% !important;
+}
+
+/* IconTabBar's own stretchContentHeight mechanism stretches .sapMITB with
+   position:absolute + inset:0 (not height:100%), so it only resolves against
+   a positioned (position:relative) ancestor that itself has a real height.
+   Inside a plain sap.m.VBox, the auto-generated flex-item wrapper div around
+   the IconTabBar is position:static, so the absolute box collapses to 0
+   height and everything nested under it (content container, our tabs)
+   collapses too - confirmed via computed styles in a live render. Giving
+   that wrapper a positioning context is what actually fixes the cascade. */
+.aiDetailInner > .sapMFlexItem:has(> .aiTabBar) {
+  position: relative;
+  height: 100%;
+}
+
+.aiRoot .sapMITB,
+.aiRoot .sapMITBContent,
+.aiRoot .sapMITBContainerContent {
+  height: 100% !important;
+}
+
+.aiTabContent {
+  padding: 0.75rem 0;
+  gap: 0.75rem;
+}
+
+.aiFieldsTab {
+  height: 100% !important;
+}
+
+.aiTabScroll {
+  flex: 1;
+  /* Floor for the rare case content is short - the fix above makes this
+     stretch to fill available height normally. */
+  min-height: 200px;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Dropzone                                                                  */
+/* ---------------------------------------------------------------------- */
+
+.aiDropzone .sapMPanelContent {
+  padding: 0;
+}
+
+.aiDropzoneInner {
+  padding: 1.75rem 1rem;
+  border: 1.5px dashed var(--ai-border-soft);
+  border-radius: 14px;
+  margin: 0.5rem;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.aiDropzoneInner:hover {
+  border-color: var(--ai-accent-2);
+  background: rgba(34, 211, 238, 0.06);
+}
+
+.aiDropIcon {
+  font-size: 2.25rem;
+  color: var(--ai-accent-2);
+  margin-bottom: 0.5rem;
+}
+
+.aiDropTitle {
+  color: var(--ai-text-3);
+  font-weight: 600;
+}
+
+.aiDropHint {
+  color: var(--ai-text-8);
+  font-size: 0.8rem;
+  margin-bottom: 0.75rem;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Invoice list                                                             */
+/* ---------------------------------------------------------------------- */
+
+.aiInvoiceListPanel {
+  flex: 1;
+  overflow: auto;
+}
+
+.aiInvoiceList,
+.aiInvoiceList .sapMList {
+  background: transparent !important;
+}
+
+.aiInvoiceItem {
+  background: var(--ai-surface-1) !important;
+  border-radius: 10px !important;
+  margin-bottom: 0.4rem;
+  transition: background-color 0.15s ease, transform 0.15s ease;
+}
+
+.aiInvoiceItem:hover {
+  background: var(--ai-surface-1-hover) !important;
+  transform: translateX(2px);
+}
+
+.aiInvoiceRow {
+  padding: 0.5rem 0.6rem;
+}
+
+.aiInvoiceRowMain {
+  gap: 0.6rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.aiInvoiceStatusIcon {
+  font-size: 1.1rem;
+}
+
+.aiInvoiceDeleteBtn.sapMBtn {
+  color: var(--ai-text-9) !important;
+  opacity: 0;
+  transition: opacity 0.15s ease, color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.aiInvoiceItem:hover .aiInvoiceDeleteBtn.sapMBtn,
+.aiInvoiceDeleteBtn.sapMBtn:focus {
+  opacity: 1;
+}
+
+.aiInvoiceDeleteBtn.sapMBtn:hover {
+  color: var(--ai-conf-low) !important;
+}
+
+/* Dynamic per-row styling uses core:CustomData(writeToDom=true) -> data-*
+   attributes, not CSS classes: UI5 XML views never resolve bindings embedded
+   in a "class" attribute (confirmed empirically - it's left as literal
+   unresolved text), so this is the reliable mechanism throughout the file. */
+.aiInvoiceStatusIcon[data-status="parsed"] { color: var(--ai-conf-high); }
+.aiInvoiceStatusIcon[data-status="failed"] { color: var(--ai-conf-low); }
+.aiInvoiceStatusIcon[data-status="parsing"] { color: var(--ai-accent-2); animation: aiSpin 1.4s linear infinite; }
+.aiInvoiceStatusIcon[data-status="uploaded"] { color: var(--ai-text-7); }
+
+.aiInvoiceMeta {
+  min-width: 0;
+}
+
+.aiInvoiceName {
+  color: var(--ai-text-2);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aiInvoiceSub {
+  color: var(--ai-text-8);
+  font-size: 0.78rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Empty state                                                              */
+/* ---------------------------------------------------------------------- */
+
+.aiEmptyIcon {
+  font-size: 3rem;
+  color: var(--ai-text-10);
+  margin-bottom: 0.75rem;
+}
+
+.aiEmptyText {
+  color: var(--ai-text-9);
+}
+
+/* ---------------------------------------------------------------------- */
+/* Detail header                                                            */
+/* ---------------------------------------------------------------------- */
+
+.aiDetailTitle {
+  color: var(--ai-text-1);
+}
+
+.aiParseControls {
+  gap: 0.6rem;
+}
+
+.aiParseButton {
+  box-shadow: 0 0 18px rgba(124, 92, 255, 0.45);
+}
+
+.aiStrip {
+  margin-top: 0.5rem;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Field cards                                                              */
+/* ---------------------------------------------------------------------- */
+
+.aiFieldRow {
+  background: var(--ai-surface-1) !important;
+  border-left: 3px solid var(--ai-conf-low);
+  border-radius: 8px !important;
+  margin-bottom: 0.35rem;
+}
+
+.aiFieldRowInner {
+  padding: 0.55rem 0.75rem;
+}
+
+.aiFieldRow[data-tier="high"] { border-left-color: var(--ai-conf-high); }
+.aiFieldRow[data-tier="med"]  { border-left-color: var(--ai-conf-med); }
+.aiFieldRow[data-tier="low"]  {
+  border-left-color: var(--ai-conf-low);
+  animation: aiLowConfPulse 2.2s ease-in-out infinite;
+}
+
+.aiFieldLabel {
+  color: var(--ai-text-7);
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.aiFieldValue {
+  color: var(--ai-text-1);
+  font-weight: 600;
+}
+
+.aiFieldConfidence {
+  color: var(--ai-text-5) !important;
+}
+
+.aiItemsTable {
+  background: transparent !important;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Chat                                                                      */
+/* ---------------------------------------------------------------------- */
+
+.aiChatTab {
+  height: 100% !important;
+}
+
+/* The flex items of .aiChatTab are UI5's auto-generated .sapMFlexItem wrapper
+   divs, not the ScrollContainer / input bar themselves (so `flex: 1` on
+   .aiChatScroll had no effect). Left at `flex: 0 1 auto`, the scroll wrapper
+   took the ScrollContainer's height="100%" - the whole tab - and pushed the
+   input bar ~70px below the pane once the transcript outgrew it; focusing the
+   input then scrolled the whole page (confirmed via computed styles in a live
+   render). Size the wrappers instead: the transcript takes the remaining
+   space and scrolls, the input bar keeps its natural height. !important is
+   needed on both: UI5 writes `flex: 0 1 auto; min-height: auto` inline on the
+   wrapper, and min-height:auto alone stops it shrinking below its content. */
+.aiChatTab > .sapMFlexItem:has(> .aiChatScroll) {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+}
+
+.aiChatTab > .sapMFlexItem:has(> .aiChatInputBar) {
+  flex: 0 0 auto !important;
+}
+
+.aiChatScroll {
+  min-height: 200px;
+}
+
+.aiChatMessages {
+  padding: 0.5rem 0.5rem 0.75rem;
+  gap: 0.9rem;
+}
+
+.aiChatEmpty {
+  color: var(--ai-text-9);
+  text-align: center;
+  padding: 2rem 1rem;
+}
+
+.aiChatList,
+.aiChatList .sapMList {
+  background: transparent !important;
+}
+
+.aiChatBubbleRow {
+  background: transparent !important;
+  border: none !important;
+}
+
+.aiChatRowInner {
+  gap: 0.5rem;
+}
+
+.aiChatBubbleRow[data-role="user"] .aiChatRowInner {
+  justify-content: flex-end;
+}
+
+.aiChatAvatar {
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  margin-top: 0.15rem;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--ai-accent), var(--ai-accent-2));
+  color: #fff;
+  font-size: 0.8rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aiChatBubble {
+  min-width: 0;
+  border-radius: 16px;
+}
+
+.aiChatBubbleRow[data-role="user"] .aiChatBubble {
+  max-width: 78%;
+  padding: 0.55rem 0.9rem;
+  background: rgba(124, 92, 255, 0.16);
+  border: 1px solid var(--ai-glass-border);
+}
+
+.aiChatBubbleRow[data-role="assistant"] .aiChatBubble {
+  max-width: 88%;
+  padding: 0.1rem 0;
+  background: transparent;
+  border: none;
+}
+
+.aiChatText {
+  color: var(--ai-text-1);
+  white-space: pre-wrap;
+  line-height: 1.55;
+}
+
+.aiToolCallList {
+  margin-top: 0.4rem;
+}
+
+.aiToolCallChip {
+  background: rgba(34, 211, 238, 0.1) !important;
+  border: 1px solid rgba(34, 211, 238, 0.3) !important;
+  border-radius: 999px !important;
+  padding: 0.15rem 0.6rem;
+  margin-bottom: 0.25rem;
+  display: inline-flex;
+}
+
+.aiToolCallIcon {
+  color: var(--ai-accent-2);
+  font-size: 0.75rem;
+  margin-right: 0.35rem;
+}
+
+.aiToolCallText {
+  color: var(--ai-text-4);
+  font-size: 0.75rem;
+}
+
+.aiChatUsage {
+  color: var(--ai-text-7);
+  font-size: 0.7rem;
+  margin-top: 0.35rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.aiChatInputBar {
+  margin: 0.75rem 0.5rem 0.25rem;
+  padding: 0.35rem 0.35rem 0.35rem 1rem;
+  gap: 0.5rem;
+  border-radius: 26px;
+  background: var(--ai-glass-bg);
+  border: 1px solid var(--ai-glass-border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+}
+
+.aiChatInput.sapMInputBase,
+.aiChatInput .sapMInputBaseInner {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.aiChatInput .sapMInputBaseInner {
+  color: var(--ai-text-1);
+}
+
+.aiChatSendBtn.sapMBtn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  flex-shrink: 0;
+  border-radius: 999px !important;
+}
+
+.aiChatSendBtn.sapMBtn .sapMBtnInner {
+  border-radius: 999px !important;
+  background: var(--ai-accent) !important;
+  border: none !important;
+  color: #fff !important;
+}
+
+.aiChatSendBtn.sapMBtn:hover .sapMBtnInner {
+  background: var(--ai-accent-2) !important;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Motion                                                                    */
+/* ---------------------------------------------------------------------- */
+
+@keyframes aiSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+
+@keyframes aiPulse {
+  0%, 100% { opacity: 1; }
+  50%      { opacity: 0.55; }
+}
+
+@keyframes aiLowConfPulse {
+  0%, 100% { box-shadow: 0 0 0 rgba(244, 63, 94, 0); }
+  50%      { box-shadow: 0 0 10px rgba(244, 63, 94, 0.35); }
+}
+
+/* ---------------------------------------------------------------------- */
+/* Scrollbars                                                                */
+/* ---------------------------------------------------------------------- */
+
+.aiTabScroll,
+.aiInvoiceListPanel .sapMPanelContent,
+.aiChatScroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ai-scroll-thumb-ff) transparent;
+}
+
+.aiTabScroll::-webkit-scrollbar,
+.aiInvoiceListPanel .sapMPanelContent::-webkit-scrollbar,
+.aiChatScroll::-webkit-scrollbar {
+  width: 8px;
+}
+
+.aiTabScroll::-webkit-scrollbar-track,
+.aiInvoiceListPanel .sapMPanelContent::-webkit-scrollbar-track,
+.aiChatScroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.aiTabScroll::-webkit-scrollbar-thumb,
+.aiInvoiceListPanel .sapMPanelContent::-webkit-scrollbar-thumb,
+.aiChatScroll::-webkit-scrollbar-thumb {
+  background-color: var(--ai-scroll-thumb);
+  border-radius: 8px;
+}
+
+.aiTabScroll::-webkit-scrollbar-thumb:hover,
+.aiInvoiceListPanel .sapMPanelContent::-webkit-scrollbar-thumb:hover,
+.aiChatScroll::-webkit-scrollbar-thumb:hover {
+  background-color: var(--ai-scroll-thumb-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aiBackdrop::before,
+  .aiBusyPill,
+  .aiInvoiceStatusIcon[data-status="parsing"],
+  .aiFieldRow[data-tier="low"] {
+    animation: none !important;
+  }
+
+  .aiTile.sapMLIB {
+    transition: none;
+  }
+
+  .aiTile.sapMLIB:hover {
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   Role-based screens: dashboard + two-pane detail
+   ========================================================================== */
+
+/* Each screen is a direct child of .aiBackdrop's column; size UI5's flex-item
+   wrapper (not the control) so the visible screen takes the space left under
+   the hero - same wrapper issue as documented for the chat tab above. */
+.aiBackdrop > .sapMFlexItem:has(> .aiShell) {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  position: relative;
+}
+
+.aiDashboardScroll {
+  height: 100% !important;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Hero: role switch + user chip                                            */
+/* ---------------------------------------------------------------------- */
+
+.aiHero {
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+
+.aiUserChip {
+  gap: 0.5rem;
+  padding: 0.25rem 0.8rem 0.25rem 0.3rem;
+  border-radius: 999px;
+  background: var(--ai-glass-bg);
+  border: 1px solid var(--ai-glass-border);
+}
+
+.aiUserIcon {
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  background: linear-gradient(135deg, var(--ai-accent), var(--ai-accent-2));
+  color: #fff;
+  font-size: 0.85rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.aiUserName {
+  color: var(--ai-text-2);
+  font-weight: 600;
+  font-size: 0.85rem;
+}
+
+.aiUserRole {
+  color: var(--ai-text-7);
+  font-size: 0.72rem;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Dashboard                                                                 */
+/* ---------------------------------------------------------------------- */
+
+.aiDashboard {
+  gap: 1rem;
+  padding-bottom: 1.5rem;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+.aiDashHeader {
+  gap: 1rem;
+  padding-top: 0.25rem;
+}
+
+.aiDashActions {
+  gap: 0.5rem;
+}
+
+/* KPI tiles: a sap.m.List laid out as a responsive grid (List gives us
+   press + keyboard navigation for free). */
+.aiTiles,
+.aiTiles.sapMList,
+.aiTiles .sapMListUl {
+  background: transparent !important;
+}
+
+.aiTiles .sapMListUl {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 0.75rem;
+}
+
+.aiTile.sapMLIB {
+  --tile-color: var(--ai-text-8);
+  position: relative;
+  height: auto !important;
+  padding: 0 !important;
+  border: 1px solid var(--ai-glass-border) !important;
+  border-radius: 16px !important;
+  background: var(--ai-glass-bg) !important;
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  overflow: hidden;
+  transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
+}
+
+.aiTile.sapMLIB::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--tile-color);
+}
+
+.aiTile.sapMLIB:hover {
+  background: var(--ai-surface-1-hover) !important;
+  transform: translateY(-2px);
+}
+
+.aiTile[data-tone="accent"]  { --tile-color: var(--ai-accent); }
+.aiTile[data-tone="info"]    { --tile-color: var(--ai-accent-2); }
+.aiTile[data-tone="warn"]    { --tile-color: var(--ai-conf-med); }
+.aiTile[data-tone="error"]   { --tile-color: var(--ai-conf-low); }
+.aiTile[data-tone="success"] { --tile-color: var(--ai-conf-high); }
+
+.aiTile[data-selected="true"] {
+  border-color: var(--tile-color) !important;
+  box-shadow: 0 0 0 1px var(--tile-color), 0 10px 30px rgba(0, 0, 0, 0.3);
+}
+
+.aiTileInner {
+  width: 100%;
+  padding: 0.85rem 1rem 0.9rem 1.1rem;
+  gap: 0.1rem;
+}
+
+.aiTileLabel {
+  color: var(--ai-text-4);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.aiTileIcon {
+  color: var(--tile-color);
+  font-size: 1.1rem;
+}
+
+.aiTileCount {
+  color: var(--ai-text-1);
+  font-size: 2.1rem;
+  font-weight: 700;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.aiTileHint {
+  color: var(--ai-text-7);
+  font-size: 0.75rem;
+}
+
+/* Invoice table */
+.aiTablePanel .sapMPanelContent {
+  padding: 0;
+}
+
+.aiTableToolbar.sapMTB {
+  background: transparent !important;
+  border-bottom: 1px solid var(--ai-glass-border) !important;
+  padding: 0 0.75rem;
+  height: 3.25rem;
+}
+
+.aiInvoiceTable,
+.aiInvoiceTable .sapMListTbl,
+.aiInvoiceTable .sapMListTblRow,
+.aiInvoiceTable .sapMListTblSubRow,
+.aiInvoiceTable .sapMListNoData,
+.aiInvoiceTable .sapMGrowingList {
+  background: transparent !important;
+}
+
+.aiInvoiceTable .sapMListTblHeader {
+  background: var(--ai-surface-2) !important;
+}
+
+.aiInvoiceTable .sapMListTblRow:hover {
+  background: var(--ai-surface-1-hover) !important;
+}
+
+.aiRowNote {
+  color: var(--ai-text-7);
+  font-size: 0.75rem;
+  margin-top: 0.2rem;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Detail: header + split                                                    */
+/* ---------------------------------------------------------------------- */
+
+.aiDetailShell {
+  gap: 0.75rem;
+  height: 100%;
+}
+
+.aiDetailShell > .aiSplit {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+.aiDetailShell .aiDetailHeader.aiGlassCard.sapMPanel {
+  margin-bottom: 0;
+}
+
+.aiDetailHeader .sapMPanelContent {
+  padding: 0.75rem 1rem;
+}
+
+.aiDetailHeaderRow {
+  gap: 0.75rem;
+}
+
+.aiDetailHeading {
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.aiDetailMeta {
+  gap: 0.75rem;
+  margin-top: 0.2rem;
+}
+
+.aiBackBtn.sapMBtn {
+  color: var(--ai-text-4) !important;
+}
+
+.aiSplit {
+  gap: 1rem;
+  height: 100%;
+  align-items: stretch;
+}
+
+.aiSplit > .aiSplitPane {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+/* Field rows in edit mode: let the label/value column take the row width so
+   the inputs can stretch. Note: UI5 renders a FlexBox nested directly in a
+   FlexBox *without* the .sapMFlexItem wrapper, so rules for nested
+   HBox/VBox target the control itself; other controls get the wrapper. */
+.aiFieldRowInner > .aiFieldMain {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.aiFieldInput {
+  margin-top: 0.2rem;
+  width: 100% !important;
+  max-width: 28rem;
+}
+
+/* Right pane */
+.aiSidePane {
+  height: 100%;
+  padding: 0.75rem;
+  box-sizing: border-box;
+  border-radius: 16px;
+  background: var(--ai-glass-bg);
+  border: 1px solid var(--ai-glass-border);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+}
+
+.aiSidePane > .aiDocWrap,
+.aiSidePane > .sapMFlexItem:has(> .aiSapScroll) {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+}
+
+.aiSideToolbar {
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.aiDocWrap {
+  height: 100%;
+}
+
+.aiDocWrap > .sapMFlexItem {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+}
+
+.aiDocFrameWrap {
+  height: 100%;
+  min-height: 420px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--ai-surface-1);
+}
+
+.aiDocFrame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.aiDocImageWrap {
+  overflow: auto;
+}
+
+.aiDocImage {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+
+.aiDocEmpty {
+  color: var(--ai-text-8);
+  padding: 3rem 1rem;
+  text-align: center;
+}
+
+.aiSapContent {
+  gap: 0.75rem;
+  padding-right: 0.25rem;
+}
+
+.aiSapLoading {
+  padding: 3rem 0;
+}
+
+.aiSapCard.aiGlassCard.sapMPanel {
+  margin-top: 0.75rem;
+  box-shadow: none;
+}
+
+.aiFacts {
+  gap: 0.75rem 1.75rem;
+}
+
+.aiFact {
+  min-width: 110px;
+}
+
+/* SAP checks + history timeline share one "status row" look */
+.aiCheckList,
+.aiCheckList .sapMListUl,
+.aiTimeline,
+.aiTimeline .sapMListUl {
+  background: transparent !important;
+}
+
+.aiCheckRow,
+.aiTimelineItem {
+  --row-color: var(--ai-text-8);
+  background: var(--ai-surface-1) !important;
+  border-left: 3px solid var(--row-color) !important;
+  border-radius: 10px !important;
+  margin-bottom: 0.35rem;
+}
+
+.aiCheckRow[data-status="ok"]    { --row-color: var(--ai-conf-high); }
+.aiCheckRow[data-status="warn"]  { --row-color: var(--ai-conf-med); }
+.aiCheckRow[data-status="error"] { --row-color: var(--ai-conf-low); }
+.aiCheckRow[data-status="info"]  { --row-color: var(--ai-accent-2); }
+
+.aiTimelineItem[data-tone="accent"]  { --row-color: var(--ai-accent); }
+.aiTimelineItem[data-tone="info"]    { --row-color: var(--ai-accent-2); }
+.aiTimelineItem[data-tone="warn"]    { --row-color: var(--ai-conf-med); }
+.aiTimelineItem[data-tone="error"]   { --row-color: var(--ai-conf-low); }
+.aiTimelineItem[data-tone="success"] { --row-color: var(--ai-conf-high); }
+
+.aiCheckInner,
+.aiTimelineRow {
+  padding: 0.55rem 0.75rem;
+  gap: 0.65rem;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.aiCheckIcon,
+.aiTimelineIcon {
+  color: var(--row-color);
+  margin-top: 0.15rem;
+  flex-shrink: 0;
+}
+
+.aiCheckBody,
+.aiTimelineBody {
+  flex: 1;
+  min-width: 0;
+}
+
+.aiCheckLabel,
+.aiTimelineTitle {
+  color: var(--ai-text-2);
+  font-weight: 600;
+}
+
+.aiCheckCompare,
+.aiTimelineMeta {
+  color: var(--ai-text-6);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.aiCheckMessage,
+.aiTimelineComment {
+  color: var(--ai-text-5);
+  font-size: 0.8rem;
+}
+
+.aiTimelineComment {
+  margin-top: 0.2rem;
+  white-space: pre-wrap;
+}
+
+/* ---------------------------------------------------------------------- */
+/* Responsive                                                                */
+/* ---------------------------------------------------------------------- */
+
+/* Below laptop width the two detail panes stack and the detail scrolls. */
+@media (max-width: 1024px) {
+  .aiDetailShell {
+    overflow-y: auto;
+  }
+
+  .aiDetailShell > .aiSplit {
+    flex: 0 0 auto;
+    flex-direction: column !important;
+    height: auto;
+  }
+
+  .aiSplit > .aiSplitPane {
+    flex: 0 0 auto;
+    height: 75vh;
+  }
+}
+
+@media (max-width: 600px) {
+  .aiHero {
+    padding: 0.75rem 1rem;
+  }
+
+  .aiShell {
+    padding: 0 1rem 1rem;
+  }
+
+  .aiHeroSubtitle,
+  .aiUserName {
+    display: none;
+  }
+
+  .aiTiles .sapMListUl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .aiTileCount {
+    font-size: 1.6rem;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   Validator: confidence lock
+   --------------------------------------------------------------------------- */
+.aiFieldSide {
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.aiLockIcon.sapUiIcon {
+  color: var(--ai-conf-high);
+  font-size: 0.85rem;
+}
+
+.aiOverrideNote.sapMText {
+  color: var(--ai-conf-med);
+  font-size: 0.75rem;
+  margin-top: 0.15rem;
+}
+
+/* ---------------------------------------------------------------------------
+   Verifier: category summary + supporting documents
+   --------------------------------------------------------------------------- */
+.aiCatSummary {
+  gap: 0.5rem;
+  margin-bottom: 0.6rem;
+}
+
+.aiCatStatus {
+  margin-right: 0.25rem;
+}
+
+.aiDocsToolbar {
+  gap: 0.5rem;
+  padding: 0.25rem 0 0.6rem;
+}
+
+.aiDocsPane {
+  gap: 0.25rem;
+  overflow: auto;
+}
+
+.aiDocsPreview {
+  min-height: 22rem;
+  margin-top: 0.5rem;
+}
+
+.aiDocText pre {
+  margin: 0;
+  padding: 0.85rem 1rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ai-text-2);
+  font-size: 0.8rem;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+
+.aiPredNotes {
+  gap: 0.25rem;
+  margin-top: 0.5rem;
+}
+
+.aiPredNotes .aiLockIcon.sapUiIcon {
+  color: var(--ai-accent-2);
+  margin: 0.15rem 0.4rem 0 0;
+}
+
+.aiSidePaneSwitch .sapMSegBBtn {
+  max-width: none;
+}
+
+.aiSidePaneSwitch .sapMSegBBtnInner {
+  overflow: visible;
+}
+
+.aiDocsPane .aiCheckIcon {
+  margin-right: 0.65rem;
+}
+
+/* ===========================================================================
+   Dashboard redesign: header, overview card, status chips, empty state
+   =========================================================================== */
+.aiDashboard {
+  gap: 1.1rem;
+}
+
+.aiDashHeader {
+  gap: 1rem;
+  margin-bottom: 0.15rem;
+}
+
+.aiEyebrow.sapMText {
+  color: var(--ai-accent-2);
+  font-size: 0.75rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.aiDashTitle.sapMTitle {
+  color: var(--ai-text-1);
+  font-size: 1.6rem;
+  font-weight: 700;
+  margin: 0.15rem 0 0.2rem;
+}
+
+.aiDashSubtitle.sapMText {
+  color: var(--ai-text-5);
+  font-size: 0.875rem;
+}
+
+.aiDashActions {
+  gap: 0.6rem;
+}
+
+.aiPrimaryUpload .sapMBtnInner {
+  background: linear-gradient(135deg, var(--ai-accent), var(--ai-accent-2)) !important;
+  border: none !important;
+  color: #fff !important;
+  height: 2.5rem;
+  padding: 0 1rem;
+  border-radius: 10px;
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--ai-accent) 35%, transparent);
+}
+
+.aiPrimaryUpload .sapMBtnInner .sapMBtnIcon,
+.aiPrimaryUpload .sapMBtnInner .sapMBtnContent {
+  color: #fff !important;
+  font-weight: 600;
+}
+
+/* Overview card: 4 headline figures separated by hairlines */
+.aiOverview {
+  border: 1px solid var(--ai-glass-border);
+  border-radius: 18px;
+  background: var(--ai-glass-bg);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  overflow: hidden;
+}
+
+.aiHeadline {
+  display: grid !important;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.aiHeadlineKpi {
+  --tile-color: var(--ai-accent);
+  padding: 1.1rem 1.25rem 1rem;
+  min-width: 0;
+  height: 100%;
+  border-left: 1px solid var(--ai-glass-border);
+}
+
+.aiHeadline > :first-child .aiHeadlineKpi {
+  border-left: none;
+}
+
+.aiHeadlineKpi[data-tone="accent"]  { --tile-color: var(--ai-accent); }
+.aiHeadlineKpi[data-tone="info"]    { --tile-color: var(--ai-accent-2); }
+.aiHeadlineKpi[data-tone="warn"]    { --tile-color: var(--ai-conf-med); }
+.aiHeadlineKpi[data-tone="success"] { --tile-color: var(--ai-conf-high); }
+
+.aiHeadlineLabelRow {
+  gap: 0.45rem;
+}
+
+.aiHeadlineIcon.sapUiIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.6rem;
+  height: 1.6rem;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  color: var(--tile-color);
+  background: color-mix(in srgb, var(--tile-color) 16%, transparent);
+}
+
+.aiHeadlineLabel.sapMText {
+  color: var(--ai-text-4);
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
+.aiHeadlineValue.sapMText {
+  color: var(--ai-text-1);
+  font-size: 2rem;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  margin-top: 0.55rem;
+}
+
+.aiHeadlineCaption.sapMText {
+  color: var(--ai-text-7);
+  font-size: 0.75rem;
+  margin-top: 0.2rem;
+}
+
+/* Secondary figures: one quiet line under the headline */
+.aiStatStrip {
+  gap: 0.25rem 1.5rem;
+  padding: 0.65rem 1.25rem;
+  border-top: 1px solid var(--ai-glass-border);
+  background: var(--ai-surface-1);
+}
+
+.aiStat {
+  gap: 0.35rem;
+}
+
+.aiStatValue.sapMText {
+  color: var(--ai-text-2);
+  font-weight: 600;
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.aiStatLabel.sapMText {
+  color: var(--ai-text-6);
+  font-size: 0.8rem;
+}
+
+/* Work queue card */
+.aiQueueCard .sapMPanelContent,
+.aiProductivity .sapMPanelContent {
+  padding: 0 !important;
+}
+
+.aiQueueHead {
+  gap: 0.75rem;
+  padding: 1rem 1.25rem 0.6rem;
+}
+
+.aiProductivity .aiQueueTitle {
+  display: block;
+  padding: 1rem 1.25rem 0.5rem;
+}
+
+.aiQueueTitle.sapMTitle {
+  color: var(--ai-text-1);
+  font-size: 1.05rem;
+  font-weight: 650;
+}
+
+.aiQueueTools {
+  gap: 0.35rem;
+}
+
+/* Status chips (replace the big tiles) */
+.aiChips,
+.aiChips.sapMList,
+.aiChips .sapMListUl {
+  background: transparent !important;
+}
+
+.aiChips .sapMListUl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  padding: 0 1.25rem 0.9rem;
+  border-bottom: 1px solid var(--ai-glass-border);
+}
+
+.aiChip.sapMLIB {
+  --tile-color: var(--ai-text-6);
+  height: auto !important;
+  padding: 0 !important;
+  border: 1px solid var(--ai-glass-border) !important;
+  border-radius: 999px !important;
+  background: var(--ai-surface-1) !important;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.aiChip.sapMLIB:hover {
+  background: var(--ai-surface-1-hover) !important;
+}
+
+.aiChip .sapMLIBContent {
+  padding: 0;
+}
+
+.aiChip[data-tone="accent"]  { --tile-color: var(--ai-accent); }
+.aiChip[data-tone="info"]    { --tile-color: var(--ai-accent-2); }
+.aiChip[data-tone="warn"]    { --tile-color: var(--ai-conf-med); }
+.aiChip[data-tone="error"]   { --tile-color: var(--ai-conf-low); }
+.aiChip[data-tone="success"] { --tile-color: var(--ai-conf-high); }
+
+.aiChipInner {
+  gap: 0.45rem;
+  padding: 0.35rem 0.45rem 0.35rem 0.75rem;
+}
+
+.aiChipIcon.sapUiIcon {
+  color: var(--tile-color);
+  font-size: 0.8rem;
+}
+
+.aiChipLabel.sapMText {
+  color: var(--ai-text-3);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.aiChipCount.sapMText {
+  min-width: 1.5rem;
+  padding: 0.05rem 0.45rem;
+  border-radius: 999px;
+  text-align: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--ai-text-2);
+  background: var(--ai-surface-1-hover);
+}
+
+.aiChip[data-empty="true"] .aiChipLabel.sapMText,
+.aiChip[data-empty="true"] .aiChipCount.sapMText {
+  color: var(--ai-text-8);
+}
+
+.aiChip[data-selected="true"].sapMLIB {
+  border-color: var(--tile-color) !important;
+  background: color-mix(in srgb, var(--tile-color) 18%, transparent) !important;
+}
+
+.aiChip[data-selected="true"] .aiChipLabel.sapMText {
+  color: var(--ai-text-1);
+  font-weight: 600;
+}
+
+.aiChip[data-selected="true"] .aiChipCount.sapMText {
+  color: #fff;
+  background: var(--tile-color);
+}
+
+/* Empty state */
+.aiEmpty {
+  gap: 0.35rem;
+  padding: 2.5rem 1rem 2.75rem;
+}
+
+.aiEmptyGlyph.sapUiIcon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 3.25rem;
+  height: 3.25rem;
+  border-radius: 16px;
+  font-size: 1.4rem;
+  color: var(--ai-accent);
+  background: color-mix(in srgb, var(--ai-accent) 14%, transparent);
+  margin-bottom: 0.4rem;
+}
+
+.aiEmptyTitle.sapMText {
+  color: var(--ai-text-1);
+  font-size: 1rem;
+  font-weight: 650;
+}
+
+.aiEmptyHint.sapMText {
+  color: var(--ai-text-6);
+  font-size: 0.85rem;
+  max-width: 30rem;
+}
+
+@media (max-width: 1024px) {
+  .aiHeadline {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .aiHeadline > :nth-child(3) .aiHeadlineKpi {
+    border-left: none;
+  }
+  .aiHeadline > :nth-child(n + 3) .aiHeadlineKpi {
+    border-top: 1px solid var(--ai-glass-border);
+  }
+}
+
+@media (max-width: 600px) {
+  .aiHeadlineValue.sapMText {
+    font-size: 1.5rem;
+  }
+}
+
+/* Queue card: the table pops in on narrow screens, so no sideways scrolling */
+.aiQueueCard .sapMPanelContent {
+  overflow: hidden !important;
+}
+
+.aiChipCount.sapMText {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1.15rem;
+}
+
+/* ---------------------------------------------------------------------------
+   Status filters as compact tiles (supersedes the pill chips above)
+   --------------------------------------------------------------------------- */
+.aiChips .sapMListUl {
+  display: grid;
+  /* auto-fit: the tiles of a role share one row and stretch to fill it */
+  grid-template-columns: repeat(auto-fit, minmax(118px, 1fr));
+  gap: 0.5rem;
+}
+
+.aiChip.sapMLIB {
+  border-radius: 12px !important;
+  overflow: hidden;
+}
+
+.aiChip.sapMLIB::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 3px;
+  background: var(--tile-color);
+  opacity: 0.85;
+}
+
+.aiChip.sapMLIB:hover {
+  transform: translateY(-1px);
+}
+
+.aiChipInner {
+  width: 100%;
+  gap: 0.2rem;
+  padding: 0.55rem 0.75rem 0.55rem 0.9rem;
+}
+
+.aiChipTop {
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.aiChipLabel.sapMText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 0.78rem;
+}
+
+.aiChipCount.sapMText {
+  display: block;
+  min-width: 0;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: left;
+  font-size: 1.35rem;
+  line-height: 1.6rem;
+  font-weight: 700;
+  color: var(--ai-text-1);
+}
+
+.aiChip[data-empty="true"] .aiChipCount.sapMText {
+  color: var(--ai-text-8);
+}
+
+.aiChip[data-selected="true"] .aiChipCount.sapMText {
+  color: var(--ai-text-1);
+  background: transparent;
+}
+
+@media (max-width: 600px) {
+  .aiChips .sapMListUl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* ===========================================================================
+   Guided tour (webapp/tour/Tour.ts)
+   =========================================================================== */
+.aiTourSpotlight {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  pointer-events: none;
+}
+
+/* Four panels around the target: blurred + dimmed so the page recedes */
+.aiTourShade {
+  position: fixed;
+  background: rgba(5, 8, 20, 0.45);
+  backdrop-filter: blur(6px) saturate(0.8);
+  -webkit-backdrop-filter: blur(6px) saturate(0.8);
+  transition: top 0.25s ease, left 0.25s ease, width 0.25s ease, height 0.25s ease;
+}
+
+.aiTourRing {
+  position: fixed;
+  border-radius: 12px;
+  box-shadow: 0 0 0 2px var(--ai-accent-2), 0 0 24px color-mix(in srgb, var(--ai-accent-2) 45%, transparent);
+  transition: top 0.25s ease, left 0.25s ease, width 0.25s ease, height 0.25s ease;
+}
+
+.aiTourPopover.sapMPopover {
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.aiTourBody {
+  padding: 0.85rem 1rem 0.75rem;
+}
+
+.aiTourText.sapMText {
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.aiTourCounter.sapMText {
+  font-size: 0.75rem;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .aiTourShade,
+  .aiTourRing {
+    transition: none;
+  }
+}

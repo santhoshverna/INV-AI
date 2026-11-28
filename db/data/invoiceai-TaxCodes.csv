@@ -1,0 +1,12 @@
+country,taxCode,rate,taxType,description
+IN,V0,0,exempt,Input tax 0% / exempt
+IN,G5,5,IGST,IGST 5% (inter-state)
+IN,G6,12,IGST,IGST 12% (inter-state)
+IN,G8,18,IGST,IGST 18% (inter-state)
+IN,C5,5,CGST+SGST,CGST 2.5% + SGST 2.5% (intra-state)
+IN,C6,12,CGST+SGST,CGST 6% + SGST 6% (intra-state)
+IN,C8,18,CGST+SGST,CGST 9% + SGST 9% (intra-state)
+DE,V0,0,exempt,Input tax 0%
+DE,V1,19,VAT,Input tax 19%
+DE,V2,7,VAT,Input tax 7%
+US,I0,0,exempt,AP tax exempt

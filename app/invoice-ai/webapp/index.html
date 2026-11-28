@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Invoice AI</title>
+  <style>
+    /* The height:100% chain must be forced through every wrapper div down to
+       the UIArea - including sap/ui/core/ComponentSupport's own generated
+       "<id>-uiarea" div, which gets no height of its own by default. Without
+       this, the whole app silently renders at 0 height (Page's
+       enableScrolling="false" then clips it, so nothing paints at all).
+       Scoped to #app-root specifically (rather than "body > div") because
+       UI5 also renders MessageToasts/Dialogs/Popovers as siblings of
+       #app-root under #sap-ui-static - a "body > div > div" rule stretched
+       those to 100% viewport height too (confirmed live: a MessageToast
+       rendered as a full-height white bar instead of a small pill). */
+    html, body { height: 100%; margin: 0; }
+    #app-root, #app-root > div, [id$="-uiarea"] { height: 100% !important; }
+  </style>
+  <script
+    id="sap-ui-bootstrap"
+    src="resources/sap-ui-core.js"
+    data-sap-ui-theme="sap_horizon_dark"
+    data-sap-ui-resource-roots='{"invoiceai.ui": "./"}'
+    data-sap-ui-compat-version="edge"
+    data-sap-ui-async="true"
+    data-sap-ui-frame-options="trusted"
+    data-sap-ui-xx-wait-for-theme="init"
+    data-sap-ui-on-init="module:sap/ui/core/ComponentSupport"
+  ></script>
+</head>
+<body class="sapUiBody" id="content">
+  <div
+    id="app-root"
+    data-sap-ui-component
+    data-name="invoiceai.ui"
+    data-id="container"
+    data-settings='{"id": "invoiceai-ui"}'
+    style="height: 100%;"
+  ></div>
+</body>
+</html>

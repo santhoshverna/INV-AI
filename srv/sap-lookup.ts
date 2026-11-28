@@ -1,0 +1,469 @@
+import cds from "@sap/cds";
+import { buildChecks, emptyMaster, type CheckCategory, type CheckOptions, type DocumentFacts, type MasterData } from "./checks.js";
+import {
+  countryFromCurrency, loadSupplier, loadTaxCodes, poAccountAssignments, validateCostCenters, validateGlAccounts,
+  type AccountAssignment, type SupplierMaster,
+} from "./sap-master.js";
+
+/**
+ * Live S/4 context for one uploaded invoice - what the Verifier sees next to
+ * the extracted data, and what postSupplierInvoice() posts against. Reads go
+ * straight to the remote OData V2 services (not through S4Service) since this
+ * runs server-side on behalf of an already-authorized Validator/Verifier.
+ */
+
+const PO = "ZAPI_PURCHASEORDER_PROCESS_SRV";
+const MD = "ZAPI_MATERIAL_DOCUMENT_SRV";
+const SI = "ZAPI_SUPPLIERINVOICE_PROCESS_SRV";
+
+// Default relative tolerances (overridable via Settings).
+const PRICE_TOLERANCE = 0.01;
+const TAX_TOLERANCE = 0.01;
+
+export type CheckStatus = "ok" | "warn" | "error" | "info";
+
+export interface SapCheck {
+  key: string;
+  label: string;
+  status: CheckStatus;
+  invoiceValue: string;
+  sapValue: string;
+  message: string;
+  category: CheckCategory;
+}
+
+export interface SapPoItem {
+  PurchaseOrderItem: string;
+  text: string;
+  Material: string;
+  OrderQuantity: number;
+  unit: string;
+  NetPriceAmount: number;
+  NetPriceQuantity: number;
+  unitPrice: number; // NetPriceAmount / NetPriceQuantity
+  TaxCode: string;
+  Plant: string;
+  grBased: boolean;
+  receivedQty: number;
+  invoicedQty: number;
+  openQty: number; // to invoice: (GR-based ? received : ordered) - invoiced
+  goodsReceipts: Array<{ MaterialDocument: string; MaterialDocumentYear: string; MaterialDocumentItem: string; qty: number }>;
+}
+
+export interface SapLineCheck {
+  itemId: string;
+  lineNo: number;
+  description: string;
+  quantity: number | null;
+  unitPrice: number | null;
+  amount: number | null;
+  poItem: string | null; // suggested / chosen PO item
+  status: CheckStatus;
+  message: string;
+}
+
+export interface SapContext {
+  available: boolean;
+  error?: string;
+  fetchedAt: string;
+  poCandidates: string[];
+  purchaseOrder: {
+    PurchaseOrder: string;
+    Supplier: string;
+    InvoicingParty: string;
+    CompanyCode: string;
+    DocumentCurrency: string;
+    PaymentTerms: string;
+    PurchaseOrderDate: string;
+    PurchasingProcessingStatus: string;
+  } | null;
+  poItems: SapPoItem[];
+  duplicates: Array<{
+    SupplierInvoice: string;
+    FiscalYear: string;
+    DocumentDate: string;
+    InvoiceGrossAmount: number;
+    DocumentCurrency: string;
+    SupplierInvoiceStatus: string;
+  }>;
+  checks: SapCheck[];
+  lines: SapLineCheck[];
+  // Master data used by the checks (null / [] when unavailable).
+  supplier: SupplierMaster | null;
+  accountAssignments: AccountAssignment[];
+  taxCodeSource: "sap" | "local" | null;
+  masterErrors: string[];
+}
+
+export interface InvoiceForSap {
+  ID: string;
+  fileName: string;
+  invoiceNumber: string | null;
+  invoiceDate: string | null;
+  currency: string | null;
+  supplierName: string | null;
+  poNumber: string | null;
+  netAmount: number | string | null;
+  taxAmount: number | string | null;
+  grossAmount: number | string | null;
+  supplierNumber?: string | null;
+  supplierVatId?: string | null;
+  paymentTerms?: string | null;
+  taxLines?: Array<{ taxType: string; rate: number | string | null; baseAmount: number | string | null; taxAmount: number | string | null }>;
+}
+
+export interface ItemForSap {
+  ID: string;
+  lineNo: number | null;
+  description: string | null;
+  quantity: number | string | null;
+  unitPrice: number | string | null;
+  amount: number | string | null;
+  poItem: string | null;
+  unit?: string | null;
+  glAccount?: string | null;
+  costCenter?: string | null;
+  itemText?: string | null;
+}
+
+const num = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+const str = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
+const fmt = (n: number | null, digits = 2): string => (n === null ? "—" : n.toFixed(digits));
+const stripZeros = (s: string): string => s.replace(/^0+(?=\d)/, "");
+
+/** "PO-55821" -> ["PO-55821", "55821"]: S/4 PO numbers are numeric, invoices often prefix them. */
+export function poCandidates(poNumber: string | null): string[] {
+  const raw = (poNumber ?? "").trim();
+  if (!raw) return [];
+  const digits = raw.replace(/\D/g, "");
+  return [...new Set([raw, digits].filter((c) => c && c.length <= 10))];
+}
+
+/** Best-effort human-readable message out of a CAP remote-service / S/4 OData V2 error. */
+export function sapErrorMessage(err: unknown): string {
+  const e = err as any;
+  const body = e?.reason?.response?.data ?? e?.response?.data ?? e?.innererror?.response?.data;
+  const v2 = body?.error;
+  if (v2) {
+    const details: string[] = (v2.innererror?.errordetails ?? [])
+      .map((d: any) => d?.message)
+      .filter((m: unknown) => typeof m === "string" && m);
+    const main = v2.message?.value ?? v2.message;
+    return [main, ...details.filter((d) => d !== main)].filter(Boolean).join(" | ");
+  }
+  return e?.reason?.message ?? e?.message ?? String(err);
+}
+
+async function remote(name: string) {
+  return cds.connect.to(name);
+}
+
+export interface LoadOptions {
+  docs?: DocumentFacts;
+  priceTolerance?: number;
+  taxTolerance?: number;
+  /** Skip the master-data lookups (supplier, G/L, cost center, tax codes). */
+  skipMaster?: boolean;
+}
+
+export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[], opts: LoadOptions = {}): Promise<SapContext> {
+  const ctx: SapContext = {
+    available: true,
+    fetchedAt: new Date().toISOString(),
+    poCandidates: poCandidates(invoice.poNumber),
+    purchaseOrder: null,
+    poItems: [],
+    duplicates: [],
+    checks: [],
+    lines: [],
+    supplier: null,
+    accountAssignments: [],
+    taxCodeSource: null,
+    masterErrors: [],
+  };
+
+  try {
+    const po = await remote(PO);
+    const md = await remote(MD);
+    const si = await remote(SI);
+
+    // --- Purchase order -------------------------------------------------
+    for (const candidate of ctx.poCandidates) {
+      const header = await po.run(
+        SELECT.one
+          .from(`${PO}.A_PurchaseOrder`)
+          .columns(
+            "PurchaseOrder", "Supplier", "InvoicingParty", "CompanyCode", "DocumentCurrency",
+            "PaymentTerms", "PurchaseOrderDate", "PurchasingProcessingStatus",
+          )
+          .where({ PurchaseOrder: candidate }),
+      );
+      if (header) {
+        ctx.purchaseOrder = {
+          PurchaseOrder: str(header.PurchaseOrder),
+          Supplier: str(header.Supplier),
+          InvoicingParty: str(header.InvoicingParty),
+          CompanyCode: str(header.CompanyCode),
+          DocumentCurrency: str(header.DocumentCurrency),
+          PaymentTerms: str(header.PaymentTerms),
+          PurchaseOrderDate: str(header.PurchaseOrderDate),
+          PurchasingProcessingStatus: str(header.PurchasingProcessingStatus),
+        };
+        break;
+      }
+    }
+
+    if (ctx.purchaseOrder) {
+      const poNo = ctx.purchaseOrder.PurchaseOrder;
+      const [poItems, grItems, invItems] = await Promise.all([
+        po.run(
+          SELECT.from(`${PO}.A_PurchaseOrderItem`)
+            .columns(
+              "PurchaseOrderItem", "PurchaseOrderItemText", "Material", "OrderQuantity",
+              "PurchaseOrderQuantityUnit", "NetPriceAmount", "NetPriceQuantity", "TaxCode", "Plant",
+              "InvoiceIsGoodsReceiptBased",
+            )
+            .where({ PurchaseOrder: poNo })
+            .limit(200),
+        ),
+        md.run(
+          SELECT.from(`${MD}.A_MaterialDocumentItem`)
+            .columns(
+              "MaterialDocument", "MaterialDocumentYear", "MaterialDocumentItem", "PurchaseOrderItem",
+              "GoodsMovementType", "QuantityInEntryUnit", "GoodsMovementIsCancelled",
+            )
+            .where({ PurchaseOrder: poNo })
+            .limit(200),
+        ),
+        si.run(
+          SELECT.from(`${SI}.A_SuplrInvcItemPurOrdRef`)
+            .columns("SupplierInvoice", "FiscalYear", "PurchaseOrderItem", "QuantityInPurchaseOrderUnit")
+            .where({ PurchaseOrder: poNo })
+            .limit(200),
+        ),
+      ]);
+
+      // Posted invoices that were reversed (or are reversals) don't consume
+      // quantity; credit memos give it back.
+      const invoiceIds = [...new Set((invItems as any[]).map((r) => str(r.SupplierInvoice)))];
+      const reversed = new Set<string>();
+      const creditMemos = new Set<string>();
+      if (invoiceIds.length) {
+        const heads = await si.run(
+          SELECT.from(`${SI}.A_SupplierInvoice`)
+            .columns("SupplierInvoice", "FiscalYear", "IsReversed", "IsReversal", "SupplierInvoiceIsCreditMemo")
+            .where({ SupplierInvoice: { in: invoiceIds } })
+            .limit(200),
+        );
+        for (const h of heads as any[]) {
+          const key = `${str(h.SupplierInvoice)}/${str(h.FiscalYear)}`;
+          if (h.IsReversed || h.IsReversal) reversed.add(key);
+          if (h.SupplierInvoiceIsCreditMemo === "X") creditMemos.add(key);
+        }
+      }
+
+      ctx.poItems = (poItems as any[]).map((p) => {
+        const itemNo = stripZeros(str(p.PurchaseOrderItem));
+        const grs = (grItems as any[]).filter(
+          (g) => stripZeros(str(g.PurchaseOrderItem)) === itemNo && !g.GoodsMovementIsCancelled,
+        );
+        let receivedQty = 0;
+        for (const g of grs) {
+          const q = num(g.QuantityInEntryUnit) ?? 0;
+          if (g.GoodsMovementType === "101") receivedQty += q;
+          else if (g.GoodsMovementType === "102" || g.GoodsMovementType === "122") receivedQty -= q;
+        }
+        const invoicedQty = (invItems as any[])
+          .filter(
+            (r) => stripZeros(str(r.PurchaseOrderItem)) === itemNo
+              && !reversed.has(`${str(r.SupplierInvoice)}/${str(r.FiscalYear)}`),
+          )
+          .reduce((sum, r) => {
+            const q = num(r.QuantityInPurchaseOrderUnit) ?? 0;
+            return creditMemos.has(`${str(r.SupplierInvoice)}/${str(r.FiscalYear)}`) ? sum - q : sum + q;
+          }, 0);
+        const ordered = num(p.OrderQuantity) ?? 0;
+        const grBased = Boolean(p.InvoiceIsGoodsReceiptBased);
+        const priceQty = num(p.NetPriceQuantity) || 1;
+        return {
+          PurchaseOrderItem: itemNo,
+          text: str(p.PurchaseOrderItemText),
+          Material: str(p.Material),
+          OrderQuantity: ordered,
+          unit: str(p.PurchaseOrderQuantityUnit),
+          NetPriceAmount: num(p.NetPriceAmount) ?? 0,
+          NetPriceQuantity: priceQty,
+          unitPrice: (num(p.NetPriceAmount) ?? 0) / priceQty,
+          TaxCode: str(p.TaxCode),
+          Plant: str(p.Plant),
+          grBased,
+          receivedQty,
+          invoicedQty,
+          openQty: (grBased ? receivedQty : ordered) - invoicedQty,
+          goodsReceipts: grs
+            .filter((g) => g.GoodsMovementType === "101")
+            .map((g) => ({
+              MaterialDocument: str(g.MaterialDocument),
+              MaterialDocumentYear: str(g.MaterialDocumentYear),
+              MaterialDocumentItem: str(g.MaterialDocumentItem),
+              qty: num(g.QuantityInEntryUnit) ?? 0,
+            })),
+        };
+      });
+    }
+
+    // --- Duplicate check -------------------------------------------------
+    if (invoice.invoiceNumber) {
+      const dups = await si.run(
+        SELECT.from(`${SI}.A_SupplierInvoice`)
+          .columns(
+            "SupplierInvoice", "FiscalYear", "DocumentDate", "InvoiceGrossAmount", "DocumentCurrency",
+            "SupplierInvoiceStatus", "IsReversed", "IsReversal",
+          )
+          .where({ SupplierInvoiceIDByInvcgParty: invoice.invoiceNumber })
+          .limit(20),
+      );
+      ctx.duplicates = (dups as any[])
+        .filter((d) => !d.IsReversed && !d.IsReversal)
+        .map((d) => ({
+          SupplierInvoice: str(d.SupplierInvoice),
+          FiscalYear: str(d.FiscalYear),
+          DocumentDate: str(d.DocumentDate),
+          InvoiceGrossAmount: num(d.InvoiceGrossAmount) ?? 0,
+          DocumentCurrency: str(d.DocumentCurrency),
+          SupplierInvoiceStatus: str(d.SupplierInvoiceStatus),
+        }));
+    }
+  } catch (err) {
+    ctx.available = false;
+    ctx.error = sapErrorMessage(err);
+  }
+
+  const master = ctx.available && ctx.purchaseOrder && !opts.skipMaster
+    ? await loadMaster(ctx, invoice, items)
+    : emptyMaster();
+  const checkOpts: CheckOptions = {
+    priceTolerance: opts.priceTolerance ?? PRICE_TOLERANCE,
+    taxTolerance: opts.taxTolerance ?? TAX_TOLERANCE,
+    today: new Date().toISOString().slice(0, 10),
+  };
+  buildChecks(ctx, invoice, items, master, opts.docs ?? { types: [], timesheetHours: null }, checkOpts);
+  return ctx;
+}
+
+/** Supplier / account assignment / G/L / cost center / tax code master data for the checks. */
+async function loadMaster(ctx: SapContext, invoice: InvoiceForSap, items: ItemForSap[]): Promise<MasterData> {
+  const po = ctx.purchaseOrder!;
+  const vendor = (invoice.supplierNumber || po.InvoicingParty || po.Supplier).trim();
+  const [supplier, accountAssignments] = await Promise.all([
+    loadSupplier(vendor, po.CompanyCode),
+    poAccountAssignments(po.PurchaseOrder),
+  ]);
+  const assignments = accountAssignments.ok ? accountAssignments.value : [];
+  const gls = [...items.map((i) => i.glAccount ?? ""), ...assignments.map((a) => a.GLAccount)].filter(Boolean);
+  const ccs = [...items.map((i) => i.costCenter ?? ""), ...assignments.map((a) => a.CostCenter)].filter(Boolean);
+  const taxCodes = ctx.poItems.map((p) => p.TaxCode).filter(Boolean);
+  const [glValidity, ccValidity, tax] = await Promise.all([
+    gls.length ? validateGlAccounts(po.CompanyCode, gls) : Promise.resolve(null),
+    ccs.length ? validateCostCenters(po.CompanyCode, ccs) : Promise.resolve(null),
+    taxCodes.length ? loadTaxCodes(countryFromCurrency(po.DocumentCurrency), taxCodes) : Promise.resolve(null),
+  ]);
+
+  ctx.supplier = supplier.ok ? supplier.value : null;
+  ctx.accountAssignments = assignments;
+  ctx.taxCodeSource = tax?.source ?? null;
+  for (const [name, l] of [["supplier master", supplier], ["PO account assignment", accountAssignments], ["G/L accounts", glValidity], ["cost centers", ccValidity]] as const) {
+    if (l && !l.ok) ctx.masterErrors.push(`${name}: ${l.error}`);
+  }
+  if (tax?.error) ctx.masterErrors.push(`tax codes (using local table): ${tax.error}`);
+  return { supplier, accountAssignments, glValidity, ccValidity, taxCodes: tax };
+}
+
+/** "2024-03-15" -> "/Date(1710460800000)/" (OData V2 Edm.DateTime payload format). */
+function v2Date(isoDate: string): string {
+  return `/Date(${Date.parse(`${isoDate.slice(0, 10)}T00:00:00Z`)})/`;
+}
+
+export interface PostingResult {
+  SupplierInvoice: string;
+  FiscalYear: string;
+  CompanyCode: string;
+}
+
+/**
+ * Creates a PO-based supplier invoice in S/4 (API_SUPPLIERINVOICE_PROCESS_SRV,
+ * deep insert of the header + PO reference items). Throws with the S/4 error
+ * text on failure. `items` must carry the PO item each line is invoiced against.
+ */
+export async function postSupplierInvoice(
+  invoice: InvoiceForSap,
+  items: ItemForSap[],
+  ctx: SapContext,
+): Promise<PostingResult> {
+  const po = ctx.purchaseOrder;
+  if (!ctx.available) throw new Error(`SAP is unavailable: ${ctx.error}`);
+  if (!po) throw new Error("No matching purchase order in S/4 - cannot post a PO-based invoice.");
+  if (!invoice.invoiceNumber) throw new Error("Invoice number is missing.");
+  if (!invoice.invoiceDate) throw new Error("Invoice date is missing.");
+  if (num(invoice.grossAmount) === null) throw new Error("Gross amount is missing.");
+  if (!items.length) throw new Error("The invoice has no line items to post.");
+
+  const currency = (invoice.currency || po.DocumentCurrency).toUpperCase();
+  const lines = [...items].sort((a, b) => (a.lineNo ?? 0) - (b.lineNo ?? 0)).map((item, i) => {
+    const poItemNo = item.poItem ? stripZeros(item.poItem) : "";
+    const p = ctx.poItems.find((x) => x.PurchaseOrderItem === poItemNo);
+    if (!p) throw new Error(`Line ${i + 1} ("${str(item.description)}") is not assigned to a PO item.`);
+    const qty = num(item.quantity);
+    const amount = num(item.amount) ?? (qty !== null && num(item.unitPrice) !== null ? qty * num(item.unitPrice)! : null);
+    if (qty === null || amount === null) throw new Error(`Line ${i + 1} needs a quantity and an amount.`);
+    const gr = p.grBased ? p.goodsReceipts[0] : undefined;
+    if (p.grBased && !gr) throw new Error(`PO item ${p.PurchaseOrderItem} is GR-based but has no goods receipt yet.`);
+    return {
+      SupplierInvoiceItem: String(i + 1),
+      PurchaseOrder: po.PurchaseOrder,
+      PurchaseOrderItem: p.PurchaseOrderItem,
+      Plant: p.Plant || undefined,
+      TaxCode: p.TaxCode || undefined,
+      DocumentCurrency: currency,
+      SupplierInvoiceItemAmount: amount.toFixed(2),
+      PurchaseOrderQuantityUnit: p.unit,
+      QuantityInPurchaseOrderUnit: qty.toFixed(3),
+      ...(gr && {
+        ReferenceDocument: gr.MaterialDocument,
+        ReferenceDocumentFiscalYear: gr.MaterialDocumentYear,
+        ReferenceDocumentItem: gr.MaterialDocumentItem,
+      }),
+    };
+  });
+
+  const payload = {
+    CompanyCode: po.CompanyCode,
+    DocumentDate: v2Date(invoice.invoiceDate),
+    PostingDate: v2Date(new Date().toISOString()),
+    // S/4 limits: reference 16 chars, header text 25 chars.
+    SupplierInvoiceIDByInvcgParty: invoice.invoiceNumber.slice(0, 16),
+    InvoicingParty: po.InvoicingParty || po.Supplier,
+    DocumentCurrency: currency,
+    InvoiceGrossAmount: num(invoice.grossAmount)!.toFixed(2),
+    TaxIsCalculatedAutomatically: true,
+    DocumentHeaderText: `Invoice AI ${invoice.invoiceNumber}`.slice(0, 25),
+    to_SuplrInvcItemPurOrdRef: { results: lines },
+  };
+
+  const si = await remote(SI);
+  try {
+    // Raw send: the payload is already in V2 wire format (string decimals,
+    // /Date()/ dates, `results` wrapper for the deep-insert collection).
+    // CSRF token fetch is handled by `csrf: true` in package.json.
+    const res = (await si.send({ method: "POST", path: "/A_SupplierInvoice", data: payload })) as any;
+    const d = res?.d ?? res;
+    if (!d?.SupplierInvoice) throw new Error("S/4 did not return a supplier invoice number.");
+    return { SupplierInvoice: str(d.SupplierInvoice), FiscalYear: str(d.FiscalYear), CompanyCode: po.CompanyCode };
+  } catch (err) {
+    throw new Error(sapErrorMessage(err));
+  }
+}

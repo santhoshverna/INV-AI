@@ -1,0 +1,90 @@
+### =====================================================================
+### Invoice AI - local role / workflow checks (mocked auth, empty passwords)
+### Users (package.json#cds.requires.auth):
+###   extractor, extractor2   -> Extractor
+###   validator, validator2   -> Validator
+###   verifier,  verifier2    -> Verifier
+###   keyuser                 -> Extractor + Validator
+###   admin                   -> all three roles
+###   noroles                 -> no role (gets 403 / "no role" screen)
+### Run the server first: npm run watch  (or npm run hybrid for live S/4)
+### =====================================================================
+
+@base = http://localhost:4004/odata/v4/invoice
+# Demo invoices - only present if samples/demo-data/*.csv are copied into db/data/
+@pendingValidation = 00000000-0000-4000-8000-000000000001
+@pendingVerification = 00000000-0000-4000-8000-000000000002
+
+
+### Who am I / which roles?
+GET {{base}}/userInfo()
+Authorization: Basic extractor:
+
+### Dashboard tiles - Extractor (own uploads only)
+GET {{base}}/dashboard(role='Extractor')
+Authorization: Basic extractor:
+
+### Dashboard tiles - Validator
+GET {{base}}/dashboard(role='Validator')
+Authorization: Basic validator:
+
+### Dashboard tiles - Verifier
+GET {{base}}/dashboard(role='Verifier')
+Authorization: Basic verifier:
+
+### Isolation: extractor2 must NOT see extractor's invoices (expect empty)
+GET {{base}}/Invoices?$select=ID,invoiceNumber,createdBy
+Authorization: Basic extractor2:
+
+### No role -> 403
+GET {{base}}/userInfo()
+Authorization: Basic noroles:
+
+
+### ---------------- Validator ----------------
+
+### Correct data (only while pendingValidation)
+POST {{base}}/Invoices({{pendingValidation}})/InvoiceService.saveCorrections
+Authorization: Basic validator:
+Content-Type: application/json
+
+{ "header": { "supplierName": "Acme Supplies Ltd" } }
+
+### Extractor tries to approve -> 403
+POST {{base}}/Invoices({{pendingValidation}})/InvoiceService.approve
+Authorization: Basic extractor:
+Content-Type: application/json
+
+{}
+
+### Approve -> pendingVerification
+POST {{base}}/Invoices({{pendingValidation}})/InvoiceService.approve
+Authorization: Basic validator:
+Content-Type: application/json
+
+{ "comment": "Checked against the PDF" }
+
+### Reject -> back to Extractor (reason required)
+POST {{base}}/Invoices({{pendingValidation}})/InvoiceService.rejectInvoice
+Authorization: Basic validator:
+Content-Type: application/json
+
+{ "reason": "VAT id unreadable, please re-scan" }
+
+
+### ---------------- Verifier ----------------
+
+### Live S/4 context (needs the hybrid profile + tunnel)
+GET {{base}}/Invoices({{pendingVerification}})/InvoiceService.sapData()
+Authorization: Basic verifier:
+
+### Send back to Validator (reason required)
+POST {{base}}/Invoices({{pendingVerification}})/InvoiceService.sendBack
+Authorization: Basic verifier:
+Content-Type: application/json
+
+{ "reason": "PO number not found in S/4" }
+
+### Workflow history of an invoice
+GET {{base}}/WorkflowEvents?$filter=invoice_ID eq {{pendingValidation}}&$orderby=createdAt desc
+Authorization: Basic admin:

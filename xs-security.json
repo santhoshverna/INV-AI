@@ -1,0 +1,119 @@
+{
+  "xsappname": "invoice-ai",
+  "tenant-mode": "dedicated",
+  "description": "Invoice AI - upload, validate, verify and post supplier invoices to S/4HANA",
+  "scopes": [
+    {
+      "name": "$XSAPPNAME.Extractor",
+      "description": "Upload and parse invoices, submit them for validation"
+    },
+    {
+      "name": "$XSAPPNAME.Validator",
+      "description": "Review and correct extracted invoice data, approve or reject"
+    },
+    {
+      "name": "$XSAPPNAME.Verifier",
+      "description": "Check invoices against S/4HANA and create supplier invoices"
+    },
+    {
+      "name": "$XSAPPNAME.Admin",
+      "description": "Manage AI credit limits per invoice"
+    },
+    {
+      "name": "$XSAPPNAME.ChatAgent",
+      "description": "Technical, read-only access for the in-app chat agent"
+    }
+  ],
+  "attributes": [],
+  "role-templates": [
+    {
+      "name": "Extractor",
+      "description": "Invoice Extractor",
+      "scope-references": [
+        "$XSAPPNAME.Extractor"
+      ],
+      "attribute-references": []
+    },
+    {
+      "name": "Validator",
+      "description": "Invoice Validator",
+      "scope-references": [
+        "$XSAPPNAME.Validator"
+      ],
+      "attribute-references": []
+    },
+    {
+      "name": "Verifier",
+      "description": "Invoice Verifier",
+      "scope-references": [
+        "$XSAPPNAME.Verifier"
+      ],
+      "attribute-references": []
+    },
+    {
+      "name": "Admin",
+      "description": "Invoice AI credit administrator",
+      "scope-references": [
+        "$XSAPPNAME.Admin"
+      ],
+      "attribute-references": []
+    },
+    {
+      "name": "ChatAgent",
+      "description": "Chat agent (technical, read-only)",
+      "scope-references": [
+        "$XSAPPNAME.ChatAgent"
+      ],
+      "attribute-references": []
+    }
+  ],
+  "role-collections": [
+    {
+      "name": "InvoiceAI_Extractor",
+      "description": "Invoice AI - Extractor",
+      "role-template-references": [
+        "$XSAPPNAME.Extractor"
+      ]
+    },
+    {
+      "name": "InvoiceAI_Validator",
+      "description": "Invoice AI - Validator",
+      "role-template-references": [
+        "$XSAPPNAME.Validator"
+      ]
+    },
+    {
+      "name": "InvoiceAI_Verifier",
+      "description": "Invoice AI - Verifier",
+      "role-template-references": [
+        "$XSAPPNAME.Verifier"
+      ]
+    },
+    {
+      "name": "InvoiceAI_CreditAdmin",
+      "description": "Invoice AI - AI credit administrator",
+      "role-template-references": [
+        "$XSAPPNAME.Admin"
+      ]
+    },
+    {
+      "name": "InvoiceAI_Administrator",
+      "description": "Invoice AI - all business roles (testing / key users)",
+      "role-template-references": [
+        "$XSAPPNAME.Extractor",
+        "$XSAPPNAME.Validator",
+        "$XSAPPNAME.Verifier",
+        "$XSAPPNAME.Admin"
+      ]
+    }
+  ],
+  "oauth2-configuration": {
+    "redirect-uris": [
+      "https://*.hana.ondemand.com/**",
+      "http://localhost:*/**"
+    ]
+  },
+  "authorities": [
+    "$XSAPPNAME.ChatAgent"
+  ]
+}

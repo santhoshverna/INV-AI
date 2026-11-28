@@ -1,0 +1,86 @@
+_schema-version: 3.3.0
+ID: invoice-ai
+version: 1.0.0
+description: Invoice AI - upload, validate, verify and post supplier invoices to S/4HANA
+parameters:
+  enable-parallel-deployments: true
+build-parameters:
+  before-all:
+    - builder: custom
+      commands:
+        - npm ci
+        - npx cds build --production
+        - node scripts/build-ui.mjs
+
+modules:
+  # CAP backend (OData, MCP, /chat/stream)
+  - name: invoice-ai-srv
+    type: nodejs
+    path: gen/srv
+    parameters:
+      buildpack: nodejs_buildpack
+      memory: 512M
+      disk-quota: 1024M
+      readiness-health-check-type: http
+      readiness-health-check-http-endpoint: /health
+    build-parameters:
+      builder: npm-ci
+    provides:
+      - name: srv-api
+        properties:
+          srv-url: ${default-url}
+    requires:
+      - name: invoice-ai-db
+      - name: invoice-ai-auth
+      - name: invoice-ai-destination
+      - name: invoice-ai-connectivity
+
+  # Deploys the HDI artifacts (tables, views, Settings seed) into invoice-ai-db
+  - name: invoice-ai-db-deployer
+    type: hdb
+    path: gen/db
+    parameters:
+      buildpack: nodejs_buildpack
+      memory: 256M
+    requires:
+      - name: invoice-ai-db
+
+  # Login (XSUAA) + serves the UI5 app + forwards /odata and /chat to the backend
+  - name: invoice-ai-approuter
+    type: approuter.nodejs
+    path: app/router
+    parameters:
+      memory: 256M
+      disk-quota: 512M
+      keep-existing-routes: true
+    requires:
+      - name: invoice-ai-auth
+      - name: srv-api
+        group: destinations
+        properties:
+          name: srv-api
+          url: ~{srv-url}
+          forwardAuthToken: true
+          # LLM parsing and SAP posting can take longer than the 30 s default
+          timeout: 300000
+
+resources:
+  - name: invoice-ai-db
+    type: com.sap.xs.hdi-container
+    parameters:
+      service: hana
+      service-plan: hdi-shared
+  - name: invoice-ai-auth
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: xsuaa
+      service-plan: application
+      path: ./xs-security.json
+      config:
+        xsappname: invoice-ai-${space}
+        tenant-mode: dedicated
+  # Already created in the space (also used by the hybrid profile)
+  - name: invoice-ai-destination
+    type: org.cloudfoundry.existing-service
+  - name: invoice-ai-connectivity
+    type: org.cloudfoundry.existing-service

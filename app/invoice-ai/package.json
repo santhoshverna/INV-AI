@@ -1,0 +1,17 @@
+{
+  "name": "invoice-ai-ui",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "ui5 serve --open index.html",
+    "build": "ui5 build --clean-dest --dest dist",
+    "ts-typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@sapui5/types": "^1.152.0",
+    "@ui5/cli": "^4.0.69",
+    "typescript": "^5.9.3",
+    "ui5-middleware-simpleproxy": "^3.9.0",
+    "ui5-tooling-transpile": "^3.13.1"
+  }
+}

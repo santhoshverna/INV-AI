@@ -1,0 +1,212 @@
+{
+  "name": "invoice-ai",
+  "version": "1.0.0",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.126.0",
+    "@cap-js/hana": "^2.8.3",
+    "@cap-js/mcp": "^1.4.3",
+    "@modelcontextprotocol/client": "^2.0.0",
+    "@sap-cloud-sdk/connectivity": "^4.9.1",
+    "@sap-cloud-sdk/http-client": "^4.9.1",
+    "@sap-cloud-sdk/resilience": "^4.9.1",
+    "@sap/cds": "^9",
+    "@sap/xssec": "^4.15.0",
+    "express": "^5.2.1",
+    "pdf-parse": "^2.4.5",
+    "zod": "^4.6.5"
+  },
+  "devDependencies": {
+    "@cap-js/cds-typer": ">=0.1",
+    "@cap-js/cds-types": "^0.16.0",
+    "@cap-js/sqlite": "^2.4",
+    "@playwright/test": "^1.65.1",
+    "@sap/cds-dk": "^9.9.6",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.0.0",
+    "tsx": "^4",
+    "typescript": "^6.0.0"
+  },
+  "scripts": {
+    "start": "cds-serve",
+    "watch": "cds watch",
+    "hybrid": "cds watch --profile hybrid",
+    "tunnel": "cf ssh invoice-ai-tunnel -N -T -L 20003:connectivityproxy.internal.cf.eu10-004.hana.ondemand.com:20003",
+    "seed:samples": "node scripts/upload-samples.mjs",
+    "test": "node --import tsx --test test/unit/*.test.ts",
+    "test:api": "node --import tsx --test test/api/*.test.ts",
+    "test:e2e": "playwright test"
+  },
+  "private": true,
+  "imports": {
+    "#cds-models/*": "./@cds-models/*/index.js"
+  },
+  "sapux": [],
+  "cds": {
+    "mcp": {
+      "prefix": true,
+      "format": "cql"
+    },
+    "server": {
+      "body_parser": {
+        "limit": "50mb"
+      }
+    },
+    "requires": {
+      "ZAPI_PURCHASEORDER_PROCESS_SRV": {
+        "kind": "odata-v2",
+        "model": "srv/external/ZAPI_PURCHASEORDER_PROCESS_SRV",
+        "credentials": {
+          "destination": "SAPDCD",
+          "path": "/sap/opu/odata/sap/API_PURCHASEORDER_PROCESS_SRV"
+        }
+      },
+      "ZAPI_MATERIAL_DOCUMENT_SRV": {
+        "kind": "odata-v2",
+        "model": "srv/external/ZAPI_MATERIAL_DOCUMENT_SRV",
+        "credentials": {
+          "destination": "SAPDCD",
+          "path": "/sap/opu/odata/sap/API_MATERIAL_DOCUMENT_SRV"
+        }
+      },
+      "ZAPI_SUPPLIERINVOICE_PROCESS_SRV": {
+        "kind": "odata-v2",
+        "model": "srv/external/ZAPI_SUPPLIERINVOICE_PROCESS_SRV",
+        "credentials": {
+          "destination": "SAPDCD",
+          "path": "/sap/opu/odata/sap/API_SUPPLIERINVOICE_PROCESS_SRV"
+        },
+        "csrf": true
+      },
+      "ZFI_ODATA_INVOICE_POST_SRV": {
+        "kind": "odata-v2",
+        "credentials": {
+          "destination": "SAPDCD",
+          "path": "/sap/opu/odata/sap/ZFI_ODATA_INVOICE_POST_SRV"
+        },
+        "csrf": true,
+        "accountAssignment": {
+          "enabled": false,
+          "glAccount": "GlAccount",
+          "costCenter": "Costcenter",
+          "itemText": "ItemText"
+        }
+      },
+      "API_BUSINESS_PARTNER": {
+        "kind": "odata-v2",
+        "credentials": {
+          "destination": "SAPDCD",
+          "path": "/sap/opu/odata/sap/API_BUSINESS_PARTNER"
+        }
+      },
+      "API_GLACCOUNTINCHARTOFACCOUNTS_SRV": {
+        "kind": "odata-v2",
+        "credentials": {
+          "destination": "SAPDCD",
+          "path": "/sap/opu/odata/sap/API_GLACCOUNTINCHARTOFACCOUNTS_SRV"
+        }
+      },
+      "API_COSTCENTER_SRV": {
+        "kind": "odata-v2",
+        "credentials": {
+          "destination": "SAPDCD",
+          "path": "/sap/opu/odata/sap/API_COSTCENTER_SRV"
+        }
+      },
+      "ZFI_TAXCODE_SRV": {
+        "kind": "odata-v2",
+        "credentials": {
+          "destination": "SAPDCD",
+          "path": "/sap/opu/odata/sap/ZFI_TAXCODE_SRV"
+        },
+        "entitySet": "TaxCodeSet",
+        "fields": {
+          "country": "Country",
+          "taxCode": "TaxCode",
+          "rate": "Rate",
+          "taxType": "TaxType",
+          "description": "Description"
+        }
+      },
+      "auth": {
+        "[development]": {
+          "kind": "mocked",
+          "users": {
+            "extractor": {
+              "password": "",
+              "roles": [
+                "Extractor"
+              ]
+            },
+            "extractor2": {
+              "password": "",
+              "roles": [
+                "Extractor"
+              ]
+            },
+            "validator": {
+              "password": "",
+              "roles": [
+                "Validator"
+              ]
+            },
+            "validator2": {
+              "password": "",
+              "roles": [
+                "Validator"
+              ]
+            },
+            "verifier": {
+              "password": "",
+              "roles": [
+                "Verifier"
+              ]
+            },
+            "verifier2": {
+              "password": "",
+              "roles": [
+                "Verifier"
+              ]
+            },
+            "keyuser": {
+              "password": "",
+              "roles": [
+                "Extractor",
+                "Validator"
+              ]
+            },
+            "admin": {
+              "password": "",
+              "roles": [
+                "Extractor",
+                "Validator",
+                "Verifier",
+                "Admin"
+              ]
+            },
+            "noroles": {
+              "password": "",
+              "roles": []
+            },
+            "alice": {
+              "password": "",
+              "roles": [
+                "ChatAgent"
+              ]
+            }
+          }
+        },
+        "[production]": {
+          "kind": "xsuaa"
+        }
+      },
+      "db": {
+        "[production]": {
+          "kind": "hana"
+        }
+      }
+    }
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

@@ -1,0 +1,2 @@
+ID,model,confidenceThreshold,autoPostEnabled,autoPostMaxAmount,priceTolerance,taxTolerance,creditsPerUsd,invoiceCreditLimit
+default,claude-sonnet-5,0.90,false,10000,0.01,0.01,100,100
