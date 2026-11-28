@@ -20,9 +20,14 @@ const root = realpathSync.native(path.resolve(path.dirname(fileURLToPath(import.
 const tmp = path.join(root, "test", "e2e", ".tmp");
 const hooks = pathToFileURL(path.join(root, "test", "e2e", "hooks.mjs")).href;
 const port = process.env.E2E_API_PORT ?? "4106";
+// Live-SAP suite (playwright.sap.config.ts): E2E_CDS_PROFILE=hybrid binds the
+// real SAP destination; E2E_KEEP_AI_KEY=1 keeps ANTHROPIC_API_KEY for opt-in
+// AI tests. Both unset (default suite): no SAP, never any Claude call.
+const profile = process.env.E2E_CDS_PROFILE;
+const keepAiKey = process.env.E2E_KEEP_AI_KEY === "1";
 
 mkdirSync(tmp, { recursive: true });
-const log = createWriteStream(path.join(tmp, "backend.log"));
+const log = createWriteStream(path.join(tmp, process.env.E2E_LOG_NAME ?? "backend.log"));
 const stamp = (chunk) =>
   chunk
     .toString()
@@ -31,13 +36,16 @@ const stamp = (chunk) =>
     .map((line) => `${new Date().toISOString().slice(11, 23)} ${line}\n`)
     .join("");
 
-const server = spawn("npx", ["cds-tsx", "serve", "--port", port], {
+// `development` keeps the mocked users (package.json#cds.requires.auth) in a hybrid run.
+const args = ["cds-tsx", "serve", "--port", port, ...(profile ? ["--profile", `${profile},development`] : [])];
+const server = spawn("npx", args, {
   cwd: root,
   stdio: ["ignore", "pipe", "pipe"],
   shell: process.platform === "win32",
   env: {
     ...process.env,
-    ANTHROPIC_API_KEY: "",
+    // Opt-in: leave it untouched so CAP can still pick the key up from .env.
+    ...(keepAiKey ? {} : { ANTHROPIC_API_KEY: "" }),
     NODE_ENV: "development",
     NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --import=${hooks}`.trim(),
   },

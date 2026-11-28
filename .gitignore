@@ -17,3 +17,5 @@ app/router/node_modules/
 *.mtar
 mta-*.mtaext
 test/e2e/.tmp/
+# Live-SAP e2e: real invoice PDFs stay local
+test/e2e-sap/fixtures/

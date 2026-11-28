@@ -13,6 +13,7 @@ import { classifyByRules, classifyWithAi, extractDocumentText, isDocType, timesh
 import { aiChooseWithClaude, predict, type PredictDeps, type PredictionResult } from "./predict.js";
 import { listPostingObjects, openPurchaseOrders, searchSuppliers } from "./sap-master.js";
 import { autoPostDecision } from "./autopost.js";
+import { parseStored, StoredConfidence, StoredFieldList, StoredSnippets } from "./stored-json.js";
 import { computeMetrics, type MetricsData, type Role as MetricsRole } from "./metrics.js";
 
 type ParseMode = "local" | "llm";
@@ -102,13 +103,6 @@ const numOrNull = (v: unknown): number | null => {
   if (v === null || v === undefined || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
-};
-const parseJson = <T>(raw: unknown, fallback: T): T => {
-  try {
-    return raw ? (JSON.parse(String(raw)) as T) : fallback;
-  } catch {
-    return fallback;
-  }
 };
 
 /** LargeBinary columns come back as a Buffer for a plain row but as a Readable when explicitly `.columns()`-selected (driver-dependent). Normalize to Buffer either way. */
@@ -345,9 +339,9 @@ export default class InvoiceService extends cds.ApplicationService {
     const norm = (field: string, v: unknown) =>
       v === null || v === undefined || v === "" ? null : DECIMAL_FIELDS.has(field) ? Number(v) : String(v);
 
-    const confidence = parseJson<Record<string, number>>(invoice.fieldConfidence, {});
-    const snippets = parseJson<Record<string, string>>(invoice.sourceSnippets, {});
-    const corrected = new Set(parseJson<string[]>(invoice.correctedFields, []));
+    const confidence = parseStored("fieldConfidence", StoredConfidence, invoice.fieldConfidence, {});
+    const snippets = parseStored("sourceSnippets", StoredSnippets, invoice.sourceSnippets, {});
+    const corrected = new Set(parseStored("correctedFields", StoredFieldList, invoice.correctedFields, []));
     const overrideReasons = new Map<string, string>();
     for (const o of overrides ?? []) {
       const field = str(o.field).trim();

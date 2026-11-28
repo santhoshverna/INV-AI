@@ -1,5 +1,10 @@
 import cds from "@sap/cds";
+import type { z } from "zod";
 import { sapErrorMessage } from "./sap-lookup.js";
+import {
+  parseSapRows, sapTaxCodeSchema, SapBpTaxNumber, SapBpTaxNumberHit, SapCostCenter, SapGlAccount, SapPoAccountAssignment,
+  SapPurchaseOrder, SapPurchaseOrderItemOfPo, SapSupplier, SapSupplierCompany, SapSupplierWithholdingTax,
+} from "./sap-schemas.js";
 
 /**
  * Master-data lookups for the Verifier checks and predictions, against the
@@ -60,7 +65,6 @@ export interface AccountAssignment {
 }
 
 const str = (v: unknown): string => (v === null || v === undefined ? "" : String(v));
-const yes = (v: unknown): boolean => v === true || v === "X" || v === "true";
 export const normTaxId = (s: string | null | undefined): string => str(s).replace(/[\s.\-/]/g, "").toUpperCase();
 const lit = (s: string): string => `'${s.replace(/'/g, "''")}'`;
 const stripZeros = (s: string): string => s.replace(/^0+(?=\d)/, "");
@@ -72,9 +76,11 @@ function rows(res: unknown): Array<Record<string, unknown>> {
   return Array.isArray(v) ? v : v && typeof v === "object" ? [v] : [];
 }
 
-async function get(service: string, path: string): Promise<Array<Record<string, unknown>>> {
+/** GET + validate: `path` is "/EntitySet?query"; rows are checked against `schema` (throws SapDataError). */
+async function get<S extends z.ZodType>(service: string, path: string, schema: S): Promise<Array<z.output<S>>> {
   const srv = await cds.connect.to(service);
-  return rows(await srv.send({ method: "GET", path }));
+  const entity = path.slice(1).split("?")[0];
+  return parseSapRows(entity, schema, rows(await srv.send({ method: "GET", path })));
 }
 
 async function attempt<T>(fn: () => Promise<T>): Promise<Lookup<T>> {
@@ -100,7 +106,7 @@ export function loadSupplier(supplier: string, companyCode: string | null): Prom
       // Gateway reject the whole request).
       $select: "Supplier,SupplierName,PostingIsBlocked,DeletionIndicator,TaxNumber1,VATRegistration",
       $top: "1",
-    })}`);
+    })}`, SapSupplier);
     if (!head) return null;
     // S/4 creates suppliers as business partners with the same number.
     const bp = supplier;
@@ -109,41 +115,41 @@ export function loadSupplier(supplier: string, companyCode: string | null): Prom
         ? get(BP, `/A_SupplierCompany?${q({
           $filter: `Supplier eq ${lit(supplier)} and CompanyCode eq ${lit(companyCode)}`,
           $select: "CompanyCode,PaymentTerms,PaymentBlockingReason,SupplierIsBlockedForPosting",
-        })}`)
+        })}`, SapSupplierCompany)
         : Promise.resolve([]),
       companyCode
         ? get(BP, `/A_SupplierWithHoldingTax?${q({
           $filter: `Supplier eq ${lit(supplier)} and CompanyCode eq ${lit(companyCode)}`,
           $select: "WithholdingTaxType,WithholdingTaxCode,IsWithholdingTaxSubject",
-        })}`)
+        })}`, SapSupplierWithholdingTax)
         : Promise.resolve([]),
-      get(BP, `/A_BusinessPartnerTaxNumber?${q({ $filter: `BusinessPartner eq ${lit(bp)}`, $select: "BPTaxType,BPTaxNumber" })}`)
-        .catch(() => [] as Array<Record<string, unknown>>),
+      get(BP, `/A_BusinessPartnerTaxNumber?${q({ $filter: `BusinessPartner eq ${lit(bp)}`, $select: "BPTaxType,BPTaxNumber" })}`, SapBpTaxNumber)
+        .catch(() => []),
     ]);
     const c = companies[0];
     return {
-      Supplier: str(head.Supplier),
-      SupplierName: str(head.SupplierName),
-      postingBlocked: yes(head.PostingIsBlocked) || yes(companies[0]?.SupplierIsBlockedForPosting),
+      Supplier: head.Supplier,
+      SupplierName: head.SupplierName,
+      postingBlocked: head.PostingIsBlocked || Boolean(c?.SupplierIsBlockedForPosting),
       taxNumbers: [
         ...new Set(
           [head.TaxNumber1, head.VATRegistration, ...taxNos.map((t) => t.BPTaxNumber)]
-            .map((t) => normTaxId(str(t)))
+            .map((t) => normTaxId(t))
             .filter(Boolean),
         ),
       ],
       company: c
         ? {
-          CompanyCode: str(c.CompanyCode),
-          PaymentTerms: str(c.PaymentTerms),
-          paymentBlocked: Boolean(str(c.PaymentBlockingReason).trim()),
-          deleted: yes(head.DeletionIndicator),
+          CompanyCode: c.CompanyCode,
+          PaymentTerms: c.PaymentTerms,
+          paymentBlocked: Boolean(c.PaymentBlockingReason.trim()),
+          deleted: head.DeletionIndicator,
         }
         : null,
       withholdingTax: wht.map((w) => ({
-        type: str(w.WithholdingTaxType),
-        code: str(w.WithholdingTaxCode),
-        subject: yes(w.IsWithholdingTaxSubject),
+        type: w.WithholdingTaxType,
+        code: w.WithholdingTaxCode,
+        subject: w.IsWithholdingTaxSubject,
       })),
     };
   });
@@ -161,15 +167,15 @@ export function searchSuppliers(name: string | null, taxId: string | null): Prom
     const out: SupplierCandidate[] = [];
     const tax = normTaxId(taxId);
     if (tax) {
-      const hits = await get(BP, `/A_BusinessPartnerTaxNumber?${q({ $filter: `BPTaxNumber eq ${lit(tax)}`, $select: "BusinessPartner", $top: "5" })}`);
+      const hits = await get(BP, `/A_BusinessPartnerTaxNumber?${q({ $filter: `BPTaxNumber eq ${lit(tax)}`, $select: "BusinessPartner", $top: "5" })}`, SapBpTaxNumberHit);
       for (const h of hits) {
-        const [sup] = await get(BP, `/A_Supplier?${q({ $filter: `Supplier eq ${lit(str(h.BusinessPartner))}`, $select: "Supplier,SupplierName", $top: "1" })}`);
-        if (sup) out.push({ Supplier: str(sup.Supplier), SupplierName: str(sup.SupplierName), matchedBy: "taxNumber" });
+        const [sup] = await get(BP, `/A_Supplier?${q({ $filter: `Supplier eq ${lit(h.BusinessPartner)}`, $select: "Supplier,SupplierName", $top: "1" })}`, SapSupplier);
+        if (sup) out.push({ Supplier: sup.Supplier, SupplierName: sup.SupplierName, matchedBy: "taxNumber" });
       }
       if (!out.length) {
         // Many systems keep the VAT ID only on the supplier itself.
-        const byVat = await get(BP, `/A_Supplier?${q({ $filter: `VATRegistration eq ${lit(tax)}`, $select: "Supplier,SupplierName", $top: "5" })}`);
-        out.push(...byVat.map((s) => ({ Supplier: str(s.Supplier), SupplierName: str(s.SupplierName), matchedBy: "taxNumber" as const })));
+        const byVat = await get(BP, `/A_Supplier?${q({ $filter: `VATRegistration eq ${lit(tax)}`, $select: "Supplier,SupplierName", $top: "5" })}`, SapSupplier);
+        out.push(...byVat.map((s) => ({ Supplier: s.Supplier, SupplierName: s.SupplierName, matchedBy: "taxNumber" as const })));
       }
       if (out.length) return out;
     }
@@ -198,8 +204,8 @@ async function searchSuppliersByName(name: string): Promise<SupplierCandidate[]>
   const strong = () => [...found.values()].some((c) => similarityOf(clean, c.SupplierName) >= 0.8);
   const variants = (t: string) => [...new Set([t, t.toUpperCase(), t.replace(/\b\w/g, (c) => c.toUpperCase())])];
   const run = async (filter: string, top = 20) => {
-    const hits = await get(BP, `/A_Supplier?${q({ $filter: filter, $select: "Supplier,SupplierName", $top: String(top) })}`);
-    for (const h of hits) found.set(str(h.Supplier), { Supplier: str(h.Supplier), SupplierName: str(h.SupplierName), matchedBy: "name" });
+    const hits = await get(BP, `/A_Supplier?${q({ $filter: filter, $select: "Supplier,SupplierName", $top: String(top) })}`, SapSupplier);
+    for (const h of hits) found.set(h.Supplier, { Supplier: h.Supplier, SupplierName: h.SupplierName, matchedBy: "name" });
   };
 
   for (const v of variants(clean)) await run(`SupplierName eq ${lit(v)}`, 10);
@@ -231,28 +237,28 @@ function similarityOf(a: string, b: string): number {
 export function openPurchaseOrders(supplier: string): Promise<Lookup<Array<{ PurchaseOrder: string; PurchaseOrderDate: string; CompanyCode: string; netValue: number; itemTexts: string[] }>>> {
   return attempt(async () => {
     const srv = await cds.connect.to(PO);
-    const heads = (await srv.run(
+    const heads = parseSapRows("A_PurchaseOrder", SapPurchaseOrder, await srv.run(
       SELECT.from(`${PO}.A_PurchaseOrder`)
         .columns("PurchaseOrder", "PurchaseOrderDate", "CompanyCode", "PurchasingProcessingStatus")
         .where({ Supplier: supplier })
         .orderBy("PurchaseOrderDate desc")
         .limit(20),
-    )) as Array<Record<string, unknown>>;
+    ));
     if (!heads.length) return [];
-    const items = (await srv.run(
+    const items = parseSapRows("A_PurchaseOrderItem", SapPurchaseOrderItemOfPo, await srv.run(
       SELECT.from(`${PO}.A_PurchaseOrderItem`)
         .columns("PurchaseOrder", "PurchaseOrderItemText", "OrderQuantity", "NetPriceAmount", "NetPriceQuantity")
-        .where({ PurchaseOrder: { in: heads.map((h) => str(h.PurchaseOrder)) } })
+        .where({ PurchaseOrder: { in: heads.map((h) => h.PurchaseOrder) } })
         .limit(400),
-    )) as Array<Record<string, unknown>>;
+    ));
     return heads.map((h) => {
-      const mine = items.filter((i) => str(i.PurchaseOrder) === str(h.PurchaseOrder));
+      const mine = items.filter((i) => i.PurchaseOrder === h.PurchaseOrder);
       return {
-        PurchaseOrder: str(h.PurchaseOrder),
-        PurchaseOrderDate: str(h.PurchaseOrderDate),
-        CompanyCode: str(h.CompanyCode),
-        netValue: mine.reduce((sum, i) => sum + (Number(i.OrderQuantity) || 0) * ((Number(i.NetPriceAmount) || 0) / (Number(i.NetPriceQuantity) || 1)), 0),
-        itemTexts: mine.map((i) => str(i.PurchaseOrderItemText)).filter(Boolean),
+        PurchaseOrder: h.PurchaseOrder,
+        PurchaseOrderDate: h.PurchaseOrderDate,
+        CompanyCode: h.CompanyCode,
+        netValue: mine.reduce((sum, i) => sum + (i.OrderQuantity ?? 0) * ((i.NetPriceAmount ?? 0) / (i.NetPriceQuantity || 1)), 0),
+        itemTexts: mine.map((i) => i.PurchaseOrderItemText).filter(Boolean),
       };
     });
   });
@@ -262,19 +268,19 @@ export function openPurchaseOrders(supplier: string): Promise<Lookup<Array<{ Pur
 export function poAccountAssignments(purchaseOrder: string): Promise<Lookup<AccountAssignment[]>> {
   return attempt(async () => {
     const srv = await cds.connect.to(PO);
-    const res = (await srv.run(
+    const res = parseSapRows("A_PurOrdAccountAssignment", SapPoAccountAssignment, await srv.run(
       SELECT.from(`${PO}.A_PurOrdAccountAssignment`)
         .columns("PurchaseOrderItem", "AccountAssignmentNumber", "GLAccount", "CostCenter")
         .where({ PurchaseOrder: purchaseOrder })
         .limit(400),
-    )) as Array<Record<string, unknown>>;
+    ));
     const seen = new Set<string>();
     const out: AccountAssignment[] = [];
     for (const r of res) {
-      const item = stripZeros(str(r.PurchaseOrderItem));
+      const item = stripZeros(r.PurchaseOrderItem);
       if (seen.has(item)) continue;
       seen.add(item);
-      out.push({ PurchaseOrderItem: item, GLAccount: str(r.GLAccount), CostCenter: str(r.CostCenter) });
+      out.push({ PurchaseOrderItem: item, GLAccount: r.GLAccount, CostCenter: r.CostCenter });
     }
     return out;
   });
@@ -290,10 +296,10 @@ export function validateGlAccounts(companyCode: string, accounts: string[]): Pro
     const hits = await get(GL, `/A_GLAccountInCompanyCode?${q({
       $filter: `CompanyCode eq ${lit(companyCode)} and (${filter})`,
       $select: "GLAccount,AccountIsBlockedForPosting",
-    })}`);
+    })}`, SapGlAccount);
     for (const h of hits) {
-      const key = wanted.find((a) => stripZeros(a) === stripZeros(str(h.GLAccount)));
-      if (key) result[key] = yes(h.AccountIsBlockedForPosting) ? "blocked" : "ok";
+      const key = wanted.find((a) => stripZeros(a) === stripZeros(h.GLAccount));
+      if (key) result[key] = h.AccountIsBlockedForPosting ? "blocked" : "ok";
     }
     return result;
   });
@@ -310,13 +316,13 @@ export function validateCostCenters(companyCode: string, costCenters: string[]):
     const hits = await get(CC, `/A_CostCenter?${q({
       $filter: `CompanyCode eq ${lit(companyCode)} and (${filter})`,
       $select: "CostCenter,ValidityStartDate,ValidityEndDate,IsBlkdForPrimaryCostsPosting",
-    })}`);
+    })}`, SapCostCenter);
     for (const h of hits) {
-      const key = wanted.find((c) => stripZeros(c) === stripZeros(str(h.CostCenter)));
+      const key = wanted.find((c) => stripZeros(c) === stripZeros(h.CostCenter));
       if (!key) continue;
-      const end = str(h.ValidityEndDate).slice(0, 10);
-      const valid = !end || end >= today || /Date\(/.test(str(h.ValidityEndDate));
-      const blocked = yes(h.IsBlkdForPrimaryCostsPosting) || !valid;
+      const end = h.ValidityEndDate.slice(0, 10);
+      const valid = !end || end >= today || /Date\(/.test(h.ValidityEndDate);
+      const blocked = h.IsBlkdForPrimaryCostsPosting || !valid;
       if (result[key] !== "ok") result[key] = blocked ? "blocked" : "ok";
     }
     return result;
@@ -331,13 +337,13 @@ export function listPostingObjects(companyCode: string): Promise<Lookup<{ glAcco
         $filter: `CompanyCode eq ${lit(companyCode)} and AccountIsBlockedForPosting eq false`,
         $select: "GLAccount",
         $top: "300",
-      })}`),
-      get(CC, `/A_CostCenter?${q({ $filter: `CompanyCode eq ${lit(companyCode)}`, $select: "CostCenter,CostCenterName", $top: "300" })}`)
-        .catch(() => [] as Array<Record<string, unknown>>),
+      })}`, SapGlAccount),
+      get(CC, `/A_CostCenter?${q({ $filter: `CompanyCode eq ${lit(companyCode)}`, $select: "CostCenter,CostCenterName", $top: "300" })}`, SapCostCenter)
+        .catch(() => []),
     ]);
     return {
-      glAccounts: gls.map((g) => ({ id: stripZeros(str(g.GLAccount)), text: "" })),
-      costCenters: ccs.map((c) => ({ id: stripZeros(str(c.CostCenter)), text: str(c.CostCenterName) })),
+      glAccounts: gls.map((g) => ({ id: stripZeros(g.GLAccount), text: "" })),
+      costCenters: ccs.map((c) => ({ id: stripZeros(c.CostCenter), text: c.CostCenterName })),
     };
   });
 }
@@ -354,19 +360,10 @@ export async function loadTaxCodes(country: string | null, codes: string[]): Pro
       `(${wanted.map((c) => `${f.taxCode} eq ${lit(c)}`).join(" or ")})`,
       ...(country ? [`${f.country} eq ${lit(country)}`] : []),
     ].join(" and ");
-    return get(TAXCODE, `/${cfg.entitySet}?${q({ $filter: filter })}`);
+    return get(TAXCODE, `/${cfg.entitySet}?${q({ $filter: filter })}`, sapTaxCodeSchema(f));
   });
   if (remote.ok) {
-    for (const r of remote.value) {
-      const code = str(r[f.taxCode]);
-      result[code] = {
-        country: str(r[f.country]),
-        taxCode: code,
-        rate: Number(r[f.rate]) || 0,
-        taxType: str(r[f.taxType]),
-        description: str(r[f.description]),
-      };
-    }
+    for (const r of remote.value) result[r.taxCode] = r;
     return { source: "sap", codes: result };
   }
   const local = (await cds.db.run(

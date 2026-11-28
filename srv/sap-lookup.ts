@@ -4,6 +4,9 @@ import {
   countryFromCurrency, loadSupplier, loadTaxCodes, poAccountAssignments, validateCostCenters, validateGlAccounts,
   type AccountAssignment, type SupplierMaster,
 } from "./sap-master.js";
+import {
+  parseSapRow, parseSapRows, SapInvoicePoRef, SapMaterialDocumentItem, SapPurchaseOrder, SapPurchaseOrderItem, SapSupplierInvoice,
+} from "./sap-schemas.js";
 
 /**
  * Live S/4 context for one uploaded invoice - what the Verifier sees next to
@@ -193,7 +196,7 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
 
     // --- Purchase order -------------------------------------------------
     for (const candidate of ctx.poCandidates) {
-      const header = await po.run(
+      const header = parseSapRow("A_PurchaseOrder", SapPurchaseOrder, await po.run(
         SELECT.one
           .from(`${PO}.A_PurchaseOrder`)
           .columns(
@@ -201,25 +204,16 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
             "PaymentTerms", "PurchaseOrderDate", "PurchasingProcessingStatus",
           )
           .where({ PurchaseOrder: candidate }),
-      );
+      ));
       if (header) {
-        ctx.purchaseOrder = {
-          PurchaseOrder: str(header.PurchaseOrder),
-          Supplier: str(header.Supplier),
-          InvoicingParty: str(header.InvoicingParty),
-          CompanyCode: str(header.CompanyCode),
-          DocumentCurrency: str(header.DocumentCurrency),
-          PaymentTerms: str(header.PaymentTerms),
-          PurchaseOrderDate: str(header.PurchaseOrderDate),
-          PurchasingProcessingStatus: str(header.PurchasingProcessingStatus),
-        };
+        ctx.purchaseOrder = header;
         break;
       }
     }
 
     if (ctx.purchaseOrder) {
       const poNo = ctx.purchaseOrder.PurchaseOrder;
-      const [poItems, grItems, invItems] = await Promise.all([
+      const [poItemRows, grItemRows, invItemRows] = await Promise.all([
         po.run(
           SELECT.from(`${PO}.A_PurchaseOrderItem`)
             .columns(
@@ -246,60 +240,65 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
             .limit(200),
         ),
       ]);
+      const poItems = parseSapRows("A_PurchaseOrderItem", SapPurchaseOrderItem, poItemRows);
+      const grItems = parseSapRows("A_MaterialDocumentItem", SapMaterialDocumentItem, grItemRows);
+      const invItems = parseSapRows("A_SuplrInvcItemPurOrdRef", SapInvoicePoRef, invItemRows);
 
       // Posted invoices that were reversed (or are reversals) don't consume
       // quantity; credit memos give it back.
-      const invoiceIds = [...new Set((invItems as any[]).map((r) => str(r.SupplierInvoice)))];
+      const invoiceIds = [...new Set(invItems.map((r) => r.SupplierInvoice))];
       const reversed = new Set<string>();
       const creditMemos = new Set<string>();
       if (invoiceIds.length) {
-        const heads = await si.run(
+        const heads = parseSapRows("A_SupplierInvoice", SapSupplierInvoice.pick({
+          SupplierInvoice: true, FiscalYear: true, IsReversed: true, IsReversal: true, SupplierInvoiceIsCreditMemo: true,
+        }), await si.run(
           SELECT.from(`${SI}.A_SupplierInvoice`)
             .columns("SupplierInvoice", "FiscalYear", "IsReversed", "IsReversal", "SupplierInvoiceIsCreditMemo")
             .where({ SupplierInvoice: { in: invoiceIds } })
             .limit(200),
-        );
-        for (const h of heads as any[]) {
-          const key = `${str(h.SupplierInvoice)}/${str(h.FiscalYear)}`;
+        ));
+        for (const h of heads) {
+          const key = `${h.SupplierInvoice}/${h.FiscalYear}`;
           if (h.IsReversed || h.IsReversal) reversed.add(key);
-          if (h.SupplierInvoiceIsCreditMemo === "X") creditMemos.add(key);
+          if (h.SupplierInvoiceIsCreditMemo) creditMemos.add(key);
         }
       }
 
-      ctx.poItems = (poItems as any[]).map((p) => {
-        const itemNo = stripZeros(str(p.PurchaseOrderItem));
-        const grs = (grItems as any[]).filter(
-          (g) => stripZeros(str(g.PurchaseOrderItem)) === itemNo && !g.GoodsMovementIsCancelled,
+      ctx.poItems = poItems.map((p) => {
+        const itemNo = stripZeros(p.PurchaseOrderItem);
+        const grs = grItems.filter(
+          (g) => stripZeros(g.PurchaseOrderItem) === itemNo && !g.GoodsMovementIsCancelled,
         );
         let receivedQty = 0;
         for (const g of grs) {
-          const q = num(g.QuantityInEntryUnit) ?? 0;
+          const q = g.QuantityInEntryUnit ?? 0;
           if (g.GoodsMovementType === "101") receivedQty += q;
           else if (g.GoodsMovementType === "102" || g.GoodsMovementType === "122") receivedQty -= q;
         }
-        const invoicedQty = (invItems as any[])
+        const invoicedQty = invItems
           .filter(
-            (r) => stripZeros(str(r.PurchaseOrderItem)) === itemNo
-              && !reversed.has(`${str(r.SupplierInvoice)}/${str(r.FiscalYear)}`),
+            (r) => stripZeros(r.PurchaseOrderItem) === itemNo
+              && !reversed.has(`${r.SupplierInvoice}/${r.FiscalYear}`),
           )
           .reduce((sum, r) => {
-            const q = num(r.QuantityInPurchaseOrderUnit) ?? 0;
-            return creditMemos.has(`${str(r.SupplierInvoice)}/${str(r.FiscalYear)}`) ? sum - q : sum + q;
+            const q = r.QuantityInPurchaseOrderUnit ?? 0;
+            return creditMemos.has(`${r.SupplierInvoice}/${r.FiscalYear}`) ? sum - q : sum + q;
           }, 0);
-        const ordered = num(p.OrderQuantity) ?? 0;
-        const grBased = Boolean(p.InvoiceIsGoodsReceiptBased);
-        const priceQty = num(p.NetPriceQuantity) || 1;
+        const ordered = p.OrderQuantity ?? 0;
+        const grBased = p.InvoiceIsGoodsReceiptBased;
+        const priceQty = p.NetPriceQuantity || 1;
         return {
           PurchaseOrderItem: itemNo,
-          text: str(p.PurchaseOrderItemText),
-          Material: str(p.Material),
+          text: p.PurchaseOrderItemText,
+          Material: p.Material,
           OrderQuantity: ordered,
-          unit: str(p.PurchaseOrderQuantityUnit),
-          NetPriceAmount: num(p.NetPriceAmount) ?? 0,
+          unit: p.PurchaseOrderQuantityUnit,
+          NetPriceAmount: p.NetPriceAmount ?? 0,
           NetPriceQuantity: priceQty,
-          unitPrice: (num(p.NetPriceAmount) ?? 0) / priceQty,
-          TaxCode: str(p.TaxCode),
-          Plant: str(p.Plant),
+          unitPrice: (p.NetPriceAmount ?? 0) / priceQty,
+          TaxCode: p.TaxCode,
+          Plant: p.Plant,
           grBased,
           receivedQty,
           invoicedQty,
@@ -307,10 +306,10 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
           goodsReceipts: grs
             .filter((g) => g.GoodsMovementType === "101")
             .map((g) => ({
-              MaterialDocument: str(g.MaterialDocument),
-              MaterialDocumentYear: str(g.MaterialDocumentYear),
-              MaterialDocumentItem: str(g.MaterialDocumentItem),
-              qty: num(g.QuantityInEntryUnit) ?? 0,
+              MaterialDocument: g.MaterialDocument,
+              MaterialDocumentYear: g.MaterialDocumentYear,
+              MaterialDocumentItem: g.MaterialDocumentItem,
+              qty: g.QuantityInEntryUnit ?? 0,
             })),
         };
       });
@@ -318,7 +317,7 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
 
     // --- Duplicate check -------------------------------------------------
     if (invoice.invoiceNumber) {
-      const dups = await si.run(
+      const dups = parseSapRows("A_SupplierInvoice", SapSupplierInvoice.omit({ SupplierInvoiceIsCreditMemo: true }), await si.run(
         SELECT.from(`${SI}.A_SupplierInvoice`)
           .columns(
             "SupplierInvoice", "FiscalYear", "DocumentDate", "InvoiceGrossAmount", "DocumentCurrency",
@@ -326,16 +325,16 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
           )
           .where({ SupplierInvoiceIDByInvcgParty: invoice.invoiceNumber })
           .limit(20),
-      );
-      ctx.duplicates = (dups as any[])
+      ));
+      ctx.duplicates = dups
         .filter((d) => !d.IsReversed && !d.IsReversal)
         .map((d) => ({
-          SupplierInvoice: str(d.SupplierInvoice),
-          FiscalYear: str(d.FiscalYear),
-          DocumentDate: str(d.DocumentDate),
-          InvoiceGrossAmount: num(d.InvoiceGrossAmount) ?? 0,
-          DocumentCurrency: str(d.DocumentCurrency),
-          SupplierInvoiceStatus: str(d.SupplierInvoiceStatus),
+          SupplierInvoice: d.SupplierInvoice,
+          FiscalYear: d.FiscalYear,
+          DocumentDate: d.DocumentDate,
+          InvoiceGrossAmount: d.InvoiceGrossAmount ?? 0,
+          DocumentCurrency: d.DocumentCurrency,
+          SupplierInvoiceStatus: d.SupplierInvoiceStatus,
         }));
     }
   } catch (err) {

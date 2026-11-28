@@ -16,6 +16,13 @@ using { invoiceai as my } from '../db/schema';
 @requires: ['Extractor', 'Validator', 'Verifier', 'Admin', 'ChatAgent']
 service InvoiceService {
 
+  // Allowed values of action parameters - checked by CAP before the handler
+  // runs, and published in $metadata / the MCP tool descriptions.
+  // (@assert.range on an enum = value must be one of its entries.)
+  @assert.range type ParseMode : String(5) enum { local; llm };
+  @assert.range type DocType   : String(20) enum { po; contract; timesheet; approvalEmail; other };
+  @assert.range type Role      : String(20) enum { Extractor; Validator; Verifier };
+
   type HeaderInput {
     invoiceNumber : String(50);
     invoiceDate   : Date;
@@ -83,7 +90,7 @@ service InvoiceService {
   entity Invoices as projection on my.Invoices actions {
     // mode: 'local' | 'llm'. Runs the parser, writes a ParseRuns row, and
     // updates the header fields on this Invoice from the result.
-    action parse(mode: String) returns Invoices;
+    action parse(mode: ParseMode @mandatory) returns Invoices;
 
     // Extractor: draft|rejected -> pendingValidation
     action submitForValidation(comment: String(1000)) returns Invoices;
@@ -94,9 +101,9 @@ service InvoiceService {
     // Validator: pendingValidation -> pendingVerification
     action approve(comment: String(1000)) returns Invoices;
     // Validator: pendingValidation -> rejected (back to the Extractor)
-    action rejectInvoice(reason: String(1000)) returns Invoices;
+    action rejectInvoice(reason: String(1000) @mandatory) returns Invoices;
     // Verifier: pendingVerification -> pendingValidation (back to the Validator)
-    action sendBack(reason: String(1000)) returns Invoices;
+    action sendBack(reason: String(1000) @mandatory) returns Invoices;
     // Verifier: creates the supplier invoice in S/4; pendingVerification -> posted
     action postToSap(items: many PostingItem) returns Invoices;
 
@@ -107,9 +114,9 @@ service InvoiceService {
 
     // Extractor (draft / rejected only): supporting documents.
     // docType empty -> classified automatically (rules, then Claude).
-    action addDocument(docType: String(20), fileName: String(255), mimeType: String(100), fileContentBase64: LargeString) returns Documents;
-    action removeDocument(documentId: UUID) returns Invoices;
-    action setDocumentType(documentId: UUID, docType: String(20)) returns Documents;
+    action addDocument(docType: DocType, fileName: String(255) @mandatory, mimeType: String(100), fileContentBase64: LargeString @mandatory) returns Documents;
+    action removeDocument(documentId: UUID @mandatory) returns Invoices;
+    action setDocumentType(documentId: UUID @mandatory, docType: DocType @mandatory) returns Documents;
 
     // Live S/4 context for this invoice (PO, goods receipts, already-posted
     // invoices, master data, header/item/tax checks) as a JSON string - see
@@ -118,7 +125,7 @@ service InvoiceService {
 
     // Admin: raise this invoice's AI credit limit once it has run out
     // (new limit = max(limit, used) + additionalCredits). Logged as a workflow event.
-    action extendCreditLimit(additionalCredits: Decimal(10,2), reason: String(1000)) returns Invoices;
+    action extendCreditLimit(additionalCredits: Decimal(10,2) @mandatory @assert.range: [0.01, 99999999.99], reason: String(1000) @mandatory) returns Invoices;
   };
 
   @restrict: [{ grant: 'READ' }]
@@ -156,20 +163,20 @@ service InvoiceService {
   // GET/PUT, e.g. for tools that stream large files.)
   @requires: 'Extractor'
   action uploadInvoice(
-    fileName          : String(255),
-    mimeType          : String(100),
-    fileContentBase64 : LargeString
+    fileName          : String(255) @mandatory,
+    mimeType          : String(100) @mandatory,
+    fileContentBase64 : LargeString @mandatory
   ) returns Invoices;
 
   // Current user + roles, so the UI can pick the right dashboard.
   function userInfo() returns UserInfo;
 
   // KPI tiles for the current user's dashboard (role-specific keys).
-  function dashboard(role: String) returns many DashboardTile;
+  function dashboard(role: Role @mandatory) returns many DashboardTile;
 
   // Dashboard metrics (KPIs, AI credits, Validator productivity) for the last
   // `days` days, as JSON - see srv/metrics.ts for the shape.
-  function metrics(role: String, days: Integer) returns LargeString;
+  function metrics(role: Role @mandatory, days: Integer @assert.range: [1, 3650]) returns LargeString;
 }
 
 // Expose this service over MCP (@cap-js/mcp, beta), in addition to OData, so

@@ -21,6 +21,12 @@ File or Folder | Purpose
 
 Learn more at <https://cap.cloud.sap>.
 
+## Documentation
+
+- [User guide](docs/USER_GUIDE.md): roles, workflow, settings and AI credits
+- [AI costing](docs/COSTING.md): what uses AI, model prices and credits per USD, credit limits
+- [Architecture](ARCHITECTURE.md)
+
 ## Author
 
 - [santhoshverna](https://github.com/santhoshverna)

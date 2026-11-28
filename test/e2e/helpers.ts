@@ -1,5 +1,6 @@
 import { expect, type Browser, type BrowserContext, type Page, type Locator } from "@playwright/test";
-const BACKEND = "http://localhost:4106";
+// 4106 for the default suite; the live-SAP suite sets E2E_API_PORT (playwright.sap.config.ts).
+const BACKEND = `http://localhost:${process.env.E2E_API_PORT ?? "4106"}`;
 const API = `${BACKEND}/odata/v4/invoice`;
 
 export type User = "extractor" | "validator" | "verifier" | "admin";

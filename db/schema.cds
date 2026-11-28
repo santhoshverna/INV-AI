@@ -261,15 +261,15 @@ entity Settings {
   model  : String(50) not null default 'claude-sonnet-5';
   // Validator: header fields / lines at or above this AI confidence are read-only
   // unless the Validator overrides them with a reason.
-  confidenceThreshold : Decimal(3,2) default 0.90;
+  confidenceThreshold : Decimal(3,2) default 0.90 @assert.range: [0.5, 1];
   // Verifier: post automatically after approval when every check is green.
   autoPostEnabled   : Boolean default false;
-  autoPostMaxAmount : Decimal(15,2) default 10000;
+  autoPostMaxAmount : Decimal(15,2) default 10000 @assert.range: [0, 9999999999999.99];
   // Relative tolerances for price / tax comparisons against SAP (0.01 = 1%).
-  priceTolerance    : Decimal(5,4) default 0.01;
-  taxTolerance      : Decimal(5,4) default 0.01;
+  priceTolerance    : Decimal(5,4) default 0.01 @assert.range: [0, 1];
+  taxTolerance      : Decimal(5,4) default 0.01 @assert.range: [0, 1];
   // Conversion of Anthropic API cost into the AI credits shown to users.
-  creditsPerUsd     : Decimal(10,2) default 100;
+  creditsPerUsd     : Decimal(10,2) default 100 @assert.range: [0.01, 1000000]; // credits = API cost (USD) x this
   // Default AI credit budget per invoice (parse + classify + predict + chat). 0 = unlimited.
-  invoiceCreditLimit : Decimal(10,2) default 100;
+  invoiceCreditLimit : Decimal(10,2) default 100 @assert.range: [0, 99999999.99];
 }

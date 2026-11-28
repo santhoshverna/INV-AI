@@ -190,6 +190,7 @@
                 <Column minScreenWidth="Desktop" demandPopin="true"><Text text="{i18n>colPo}" /></Column>
                 <Column hAlign="End"><Text text="{i18n>colAmount}" /></Column>
                 <Column><Text text="{i18n>colStatus}" /></Column>
+                <Column hAlign="End" minScreenWidth="Tablet" demandPopin="true"><Text text="{i18n>colAiCredits}" tooltip="{i18n>colAiCreditsTooltip}" /></Column>
                 <Column minScreenWidth="Desktop" demandPopin="true" visible="{= ${view>/role} !== 'Extractor' }"><Text text="{i18n>colUploadedBy}" /></Column>
                 <Column minScreenWidth="Desktop" demandPopin="true"><Text text="{i18n>colUpdated}" /></Column>
               </columns>
@@ -228,6 +229,19 @@
                         class="aiRowNote"
                       />
                     </VBox>
+                    <!-- Virtual fields filled by the backend's after-READ handler (fillCredits);
+                         Decimals arrive as strings, hence targetType 'any'. -->
+                    <ObjectStatus
+                      text="{parts: [
+                        {path: 'aiCreditsUsed', targetType: 'any'},
+                        {path: 'aiCreditLimit', targetType: 'any'}
+                      ], formatter: '.formatRowCredits'}"
+                      state="{parts: [
+                        {path: 'aiCreditsUsed', targetType: 'any'},
+                        {path: 'aiCreditLimit', targetType: 'any'}
+                      ], formatter: '.formatRowCreditsState'}"
+                      class="aiRowCredits"
+                    />
                     <Text text="{createdBy}" />
                     <Text text="{path: 'modifiedAt', formatter: '.formatDateTime'}" />
                   </cells>
@@ -487,7 +501,40 @@
                   <VBox class="aiChatTab" fitContainer="true">
                     <ScrollContainer height="100%" vertical="true" class="aiChatScroll" id="chatScroll">
                       <VBox class="aiChatMessages">
-                        <Text text="{i18n>chatEmpty}" visible="{= ${view>/chatMessages}.length === 0 }" class="aiChatEmpty" />
+                        <!-- Empty conversation: welcome + role-specific starter questions -->
+                        <VBox class="aiChatWelcome" visible="{= ${view>/chatMessages}.length === 0 }" alignItems="Center">
+                          <core:Icon src="sap-icon://ai" class="aiChatWelcomeIcon" />
+                          <Title text="{i18n>chatWelcomeTitle}" level="H3" class="aiChatWelcomeTitle" wrapping="true" textAlign="Center" />
+                          <Text text="{i18n>chatWelcomeHint}" class="aiChatWelcomeHint" textAlign="Center" />
+                          <List
+                            items="{view>/chatTemplates}"
+                            showSeparators="None"
+                            showNoData="false"
+                            itemPress="onChatTemplatePress"
+                            class="aiChatTemplates"
+                            ariaLabelledBy="chatTemplatesLabel"
+                            width="100%"
+                          >
+                            <headerToolbar>
+                              <Toolbar style="Clear" class="aiChatTemplatesHead">
+                                <Label id="chatTemplatesLabel" text="{i18n>chatTemplatesTitle}" />
+                              </Toolbar>
+                            </headerToolbar>
+                            <CustomListItem type="Active" class="aiChatTemplate">
+                              <HBox alignItems="Start" class="aiChatTemplateInner">
+                                <core:Icon src="{view>icon}" class="aiChatTemplateIcon" />
+                                <VBox class="aiChatTemplateText">
+                                  <Text text="{view>title}" class="aiChatTemplateTitle" />
+                                  <Text text="{view>query}" class="aiChatTemplateQuery" maxLines="2" />
+                                </VBox>
+                              </HBox>
+                            </CustomListItem>
+                          </List>
+                          <HBox alignItems="Center" class="aiChatWelcomeNote">
+                            <core:Icon src="sap-icon://lightbulb" />
+                            <Text text="{i18n>chatWelcomeNote}" />
+                          </HBox>
+                        </VBox>
                         <List items="{view>/chatMessages}" showSeparators="None" class="aiChatList" showNoData="false">
                           <CustomListItem class="aiChatBubbleRow">
                             <customData>
@@ -808,46 +855,99 @@
       <Dialog
         id="settingsDialog"
         title="{i18n>settingsTitle}"
-        contentWidth="26rem"
+        contentWidth="34rem"
+        horizontalScrolling="false"
         class="aiSettingsDialog"
       >
         <content>
           <VBox class="aiSettingsContent">
-            <Title text="{i18n>settingsModelSection}" level="H4" class="aiPanelTitle" />
-            <Text text="{i18n>settingsModelHint}" class="aiSettingsHint" />
-            <Select
-              id="modelSelect"
-              selectedKey="{view>/settingsModel}"
-              items="{view>/modelOptions}"
-              class="aiSettingsModelSelect"
-            >
-              <core:Item key="{view>key}" text="{view>text}" />
-            </Select>
+            <!-- Model -->
+            <VBox class="aiSettingsSection">
+              <HBox alignItems="Center" class="aiSettingsSectionHead">
+                <core:Icon src="sap-icon://ai" class="aiSettingsSectionIcon" />
+                <Title text="{i18n>settingsModelSection}" level="H4" />
+              </HBox>
+              <Text text="{i18n>settingsModelHint}" class="aiSettingsHint" />
+              <Select
+                id="modelSelect"
+                width="100%"
+                selectedKey="{view>/settingsModel}"
+                items="{view>/modelOptions}"
+                class="aiSettingsModelSelect"
+              >
+                <core:Item key="{view>key}" text="{view>text}" />
+              </Select>
+            </VBox>
 
-            <Title text="{i18n>settingsRulesSection}" level="H4" class="aiPanelTitle aiSettingsSectionSpacer" />
-            <Label text="{i18n>settingsThreshold}" labelFor="thresholdInput" />
-            <StepInput id="thresholdInput" value="{view>/settingsRules/thresholdPct}" min="50" max="100" step="1" width="10rem" description="%" />
-            <CheckBox text="{i18n>settingsAutoPost}" selected="{view>/settingsRules/autoPostEnabled}" />
-            <Label text="{i18n>settingsAutoPostMax}" labelFor="autoPostMaxInput" />
-            <Input id="autoPostMaxInput" value="{view>/settingsRules/autoPostMaxAmount}" type="Number" width="10rem" enabled="{view>/settingsRules/autoPostEnabled}" />
-            <Label text="{i18n>settingsCredits}" labelFor="creditsInput" />
-            <Input id="creditsInput" value="{view>/settingsRules/creditsPerUsd}" type="Number" width="10rem" />
-            <Label text="{i18n>settingsInvoiceCreditLimit}" labelFor="invoiceCreditLimitInput" />
-            <Input id="invoiceCreditLimitInput" value="{view>/settingsRules/invoiceCreditLimit}" type="Number" width="10rem" enabled="{view>/isAdmin}" description="{i18n>settingsInvoiceCreditLimitHint}" />
+            <!-- Validation and posting -->
+            <VBox class="aiSettingsSection">
+              <HBox alignItems="Center" class="aiSettingsSectionHead">
+                <core:Icon src="sap-icon://validate" class="aiSettingsSectionIcon" />
+                <Title text="{i18n>settingsRulesSection}" level="H4" />
+              </HBox>
 
-            <Title text="{i18n>settingsThemeSection}" level="H4" class="aiPanelTitle aiSettingsSectionSpacer" />
-            <Text text="{i18n>settingsThemeHint}" class="aiSettingsHint" />
-            <SegmentedButton
-              id="themeSelector"
-              selectedKey="{view>/themeMode}"
-              selectionChange="onThemeChange"
-              class="aiSettingsThemeSelect"
-            >
-              <items>
-                <SegmentedButtonItem key="dark" text="{i18n>themeDark}" icon="sap-icon://dark-mode" />
-                <SegmentedButtonItem key="light" text="{i18n>themeLight}" icon="sap-icon://light-mode" />
-              </items>
-            </SegmentedButton>
+              <HBox class="aiSettingsRow" alignItems="Center">
+                <Label text="{i18n>settingsThreshold}" labelFor="thresholdInput" wrapping="true" class="aiSettingsRowLabel" />
+                <HBox class="aiSettingsRowControl" alignItems="Center">
+                  <StepInput id="thresholdInput" value="{view>/settingsRules/thresholdPct}" min="50" max="100" step="1" width="100%" description="%" fieldWidth="80%" />
+                </HBox>
+              </HBox>
+
+              <HBox class="aiSettingsRow aiSettingsRowToggle" alignItems="Center">
+                <Label text="{i18n>settingsAutoPost}" labelFor="autoPostSwitch" wrapping="true" class="aiSettingsRowLabel" />
+                <HBox class="aiSettingsRowControl aiSettingsRowControlEnd" alignItems="Center">
+                  <Switch id="autoPostSwitch" state="{view>/settingsRules/autoPostEnabled}" customTextOn=" " customTextOff=" " />
+                </HBox>
+              </HBox>
+
+              <HBox class="aiSettingsRow aiSettingsRowNested" alignItems="Center">
+                <Label text="{i18n>settingsAutoPostMax}" labelFor="autoPostMaxInput" wrapping="true" class="aiSettingsRowLabel" />
+                <HBox class="aiSettingsRowControl" alignItems="Center">
+                  <Input id="autoPostMaxInput" value="{view>/settingsRules/autoPostMaxAmount}" type="Number" width="100%" enabled="{view>/settingsRules/autoPostEnabled}" />
+                </HBox>
+              </HBox>
+
+              <HBox class="aiSettingsRow" alignItems="Center">
+                <Label text="{i18n>settingsCredits}" labelFor="creditsInput" wrapping="true" class="aiSettingsRowLabel" />
+                <HBox class="aiSettingsRowControl" alignItems="Center">
+                  <Input id="creditsInput" value="{view>/settingsRules/creditsPerUsd}" type="Number" width="100%" />
+                </HBox>
+              </HBox>
+
+              <HBox class="aiSettingsRow" alignItems="Center">
+                <VBox class="aiSettingsRowLabel">
+                  <Label text="{i18n>settingsInvoiceCreditLimit}" labelFor="invoiceCreditLimitInput" wrapping="true" />
+                  <HBox alignItems="Center" class="aiSettingsBadge">
+                    <core:Icon src="sap-icon://locked" />
+                    <Text text="{i18n>settingsInvoiceCreditLimitHint}" />
+                  </HBox>
+                </VBox>
+                <HBox class="aiSettingsRowControl" alignItems="Center">
+                  <Input id="invoiceCreditLimitInput" value="{view>/settingsRules/invoiceCreditLimit}" type="Number" width="100%" enabled="{view>/isAdmin}" />
+                </HBox>
+              </HBox>
+            </VBox>
+
+            <!-- Theme -->
+            <VBox class="aiSettingsSection">
+              <HBox alignItems="Center" class="aiSettingsSectionHead">
+                <core:Icon src="sap-icon://palette" class="aiSettingsSectionIcon" />
+                <Title text="{i18n>settingsThemeSection}" level="H4" />
+              </HBox>
+              <Text text="{i18n>settingsThemeHint}" class="aiSettingsHint" />
+              <SegmentedButton
+                id="themeSelector"
+                width="100%"
+                selectedKey="{view>/themeMode}"
+                selectionChange="onThemeChange"
+                class="aiSettingsThemeSelect"
+              >
+                <items>
+                  <SegmentedButtonItem key="dark" text="{i18n>themeDark}" icon="sap-icon://dark-mode" />
+                  <SegmentedButtonItem key="light" text="{i18n>themeLight}" icon="sap-icon://light-mode" />
+                </items>
+              </SegmentedButton>
+            </VBox>
           </VBox>
         </content>
         <beginButton>

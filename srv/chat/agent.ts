@@ -3,6 +3,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { getMcpHub, type McpHub } from "./mcp-client.js";
 import { getModelSetting } from "../settings.js";
 import { creditLimitMessage, estimateCostUsd, getInvoiceCredits, moduleForStatus, recordUsage } from "../ai-usage.js";
+import { parseStored, StoredConfidence, StoredFieldList } from "../stored-json.js";
 
 // A reconciliation question (invoice -> PO -> goods receipts -> already-posted
 // supplier invoices) takes several hops, often with describe calls first.
@@ -61,19 +62,38 @@ interface InvoiceContext {
   grossAmount: number | null;
   paymentTerms: string | null;
   workflowStatus: string | null;
+  /** S/4 supplier number, once predicted or set by the Verifier. */
+  supplierNumber: string | null;
+  /** net + tax = gross for the extracted values; null if not checkable. */
+  reconciliationOk: boolean | null;
+  /** Extraction confidence per header field, 0..1. */
+  fieldConfidence: Record<string, number>;
+  /** Fields a Validator corrected (confidence no longer applies). */
+  correctedFields: string[];
+  /** Latest SAP check run: overall + per category, each ok | warn | error | info | null. */
+  checks: { overall: string | null; header: string | null; items: string | null; tax: string | null; runAt: string | null };
 }
 
 async function loadInvoiceContext(invoiceId: string): Promise<InvoiceContext | undefined> {
-  return cds.db.run(
+  const row = await cds.db.run(
     SELECT.one
       .from("invoiceai.Invoices")
       .where({ ID: invoiceId })
       .columns(
         "ID", "fileName", "status", "invoiceNumber", "invoiceDate", "dueDate", "currency",
         "supplierName", "supplierVatId", "poNumber", "netAmount", "taxAmount", "grossAmount",
-        "paymentTerms", "workflowStatus",
+        "paymentTerms", "workflowStatus", "supplierNumber", "reconciliationOk", "fieldConfidence", "correctedFields",
+        "verificationStatus", "headerCheck", "itemCheck", "taxCheck", "lastVerifiedAt",
       ),
   );
+  if (!row) return undefined;
+  const { fieldConfidence, correctedFields, verificationStatus, headerCheck, itemCheck, taxCheck, lastVerifiedAt, ...rest } = row;
+  return {
+    ...rest,
+    fieldConfidence: parseStored("fieldConfidence", StoredConfidence, fieldConfidence, {}),
+    correctedFields: parseStored("correctedFields", StoredFieldList, correctedFields, []),
+    checks: { overall: verificationStatus ?? null, header: headerCheck ?? null, items: itemCheck ?? null, tax: taxCheck ?? null, runAt: lastVerifiedAt ?? null },
+  } as InvoiceContext;
 }
 
 /**
@@ -97,7 +117,14 @@ are read-only. Answer directly from <invoice_data> when the question is only abo
 document; use tools whenever the question needs SAP data - never guess SAP values.
 
 ## Tool families
-- InvoiceService-* : this app's own database (uploaded invoices, extracted line items, parse runs).
+- InvoiceService-* : this app's own database. Useful entities (filter by invoice_ID):
+  - InvoiceItems - extracted line items: lineNo, description, quantity, unit, unitPrice, amount, \
+taxRate, confidence, poItem, glAccount, costCenter.
+  - InvoiceTaxLines - extracted tax breakdown: taxType, rate, baseAmount, taxAmount.
+  - VerificationResults - the app's latest SAP check run, one row per check: category (header | \
+item | tax | system), label, status (ok | warn | error | info), invoiceValue, sapValue, message. \
+<invoice_data>.checks holds the summary per category.
+  - WorkflowEvents - the invoice's history (submit, corrections, approvals, postings) with comments.
 - S4Service-*      : live S/4HANA, read-only. Entities:
   - PurchaseOrders (key PurchaseOrder) - header: Supplier, CompanyCode, DocumentCurrency, \
 PaymentTerms, PurchaseOrderDate, PurchasingProcessingStatus, InvoicingParty.
@@ -117,6 +144,15 @@ PurchaseOrderItem, QuantityInPurchaseOrderUnit, SupplierInvoiceItemAmount, Refer
 (= material document of the GR it was matched to).
   - SupplierInvoiceGLItems, SupplierInvoiceTaxes, SupplierInvoiceWhldgTaxes - GL lines, tax and \
 withholding-tax lines of posted invoices.
+  Master data is offered as functions, not entities - run them with the S4Service-call tool \
+({ action: "<name>", parameters: { ... } }):
+  - getSupplier(supplier, companyCode) - name, posting block, tax numbers (VAT ID / GSTIN), and \
+for the company code: payment terms, payment block, deletion flag, withholding tax.
+  - findSuppliers(name, taxId) - supplier numbers matching a tax ID or name.
+  - checkGlAccounts(companyCode, glAccounts) / checkCostCenters(companyCode, costCenters) - \
+comma-separated lists; each comes back ok, blocked or missing.
+  - getTaxCodes(country, taxCodes) - rate and type per tax code; source "local" means S/4 was \
+unavailable and the app's own table answered.
 
 ## How to query S/4
 - If unsure of a field, call S4Service-describe for that entity first.
@@ -137,6 +173,19 @@ rather than recalling it.
 ## Standard analyses
 - The uploaded invoice's line items are in InvoiceService InvoiceItems (description, quantity, \
 unitPrice, amount, taxRate; filter by invoice_ID) - query them for any line-level comparison.
+- Failed / warning checks, "why won't it post", "is it ready to post": read VerificationResults \
+for the invoice first (status error or warn) - they are the exact checks the Verifier sees. \
+Explain each one and what to change; only query S/4 to confirm or dig deeper. If there are no \
+rows, the checks haven't run yet (they run when a Validator approves) - say so.
+- Supplier check: take the supplier number from <invoice_data>.supplierNumber or the PO's \
+InvoicingParty / Supplier, call getSupplier with the PO's CompanyCode, and compare name and tax \
+numbers with the invoice (supplierName, supplierVatId). Without a number, use findSuppliers.
+- Payment terms: compare the invoice's paymentTerms with the PO header's PaymentTerms and \
+getSupplier(...).company.PaymentTerms.
+- Tax: compare the invoice's tax lines with the PO items' TaxCode via getTaxCodes.
+- Extraction confidence: <invoice_data>.fieldConfidence (0..1 per field), shown on screen as \
+green (0.8 and up), amber (0.5 to 0.8) and red (below 0.5). Fields in correctedFields were \
+confirmed by a person, so their confidence no longer matters.
 - PO check: read the PO header + items for the invoice's poNumber. Compare supplier, currency, \
 payment terms, and each invoice line against the PO item (material/text, quantity, unit price). \
 If that PO number doesn't exist in S/4 (try it as-is and without prefixes like "PO-"), say so \

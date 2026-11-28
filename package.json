@@ -34,7 +34,8 @@
     "seed:samples": "node scripts/upload-samples.mjs",
     "test": "node --import tsx --test test/unit/*.test.ts",
     "test:api": "node --import tsx --test test/api/*.test.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "test:e2e:sap": "playwright test -c playwright.sap.config.ts"
   },
   "private": true,
   "imports": {

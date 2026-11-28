@@ -32,6 +32,29 @@ interface ModelOption {
 // Kept in sync with the model IDs this environment offers. Presentation-only -
 // the backend (srv/settings.ts) doesn't validate against this list, since it
 // only ever receives what this dropdown itself produced.
+/**
+ * Ask AI starter questions per role, shown while the conversation is empty.
+ * Text lives in i18n (chatTpl_<key>_title / _query); clicking one sends the query.
+ */
+const CHAT_TEMPLATES: Record<"Validator" | "Verifier", Array<{ key: string; icon: string }>> = {
+  Validator: [
+    { key: "summary", icon: "sap-icon://document-text" },
+    { key: "amounts", icon: "sap-icon://simple-payment" },
+    { key: "lowConfidence", icon: "sap-icon://inspection" },
+    { key: "poReceived", icon: "sap-icon://shipping-status" },
+    { key: "supplier", icon: "sap-icon://supplier" },
+    { key: "duplicate", icon: "sap-icon://documents" },
+  ],
+  Verifier: [
+    { key: "readyToPost", icon: "sap-icon://accept" },
+    { key: "explainChecks", icon: "sap-icon://warning" },
+    { key: "poReceived", icon: "sap-icon://shipping-status" },
+    { key: "paymentTerms", icon: "sap-icon://calendar" },
+    { key: "tax", icon: "sap-icon://loan" },
+    { key: "duplicate", icon: "sap-icon://documents" },
+  ],
+};
+
 const MODEL_OPTIONS: ModelOption[] = [
   { key: "claude-opus-5", text: "Opus 5" },
   { key: "claude-sonnet-5", text: "Sonnet 5" },
@@ -390,6 +413,7 @@ export default class App extends Controller {
       fields: [] as FieldRow[],
       items: [] as ItemRow[],
       chatMessages: [] as ChatMessageRow[],
+      chatTemplates: [] as Array<{ icon: string; title: string; query: string }>,
       chatDraft: "",
       chatBusy: false,
       modelOptions: MODEL_OPTIONS,
@@ -687,6 +711,22 @@ export default class App extends Controller {
 
   public formatWorkflowState(status: string): ValueState {
     return WORKFLOW_META[status as WorkflowStatus]?.state ?? "None";
+  }
+
+  /** Invoice list: AI credits used, with the limit when there is one ("12.3 / 100"). */
+  public formatRowCredits(used: unknown, limit: unknown): string {
+    const u = Number(used ?? 0) || 0;
+    if (limit === null || limit === undefined || limit === "") return u.toFixed(1);
+    return `${u.toFixed(1)} / ${Number(limit).toFixed(0)}`;
+  }
+
+  /** Same thresholds as the invoice header badge (creditsView): 80% = Warning, limit reached = Error. */
+  public formatRowCreditsState(used: unknown, limit: unknown): ValueState {
+    if (limit === null || limit === undefined || limit === "") return "None";
+    const u = Number(used ?? 0) || 0;
+    const l = Number(limit);
+    if (u >= l) return "Error";
+    return u >= 0.8 * l ? "Warning" : "None";
   }
 
   public formatWorkflowIcon(status: string): string {
@@ -991,6 +1031,13 @@ export default class App extends Controller {
 
     this.viewModel.setProperty("/selectedId", id);
     this.viewModel.setProperty("/can", can);
+    this.viewModel.setProperty("/chatTemplates", reviewer
+      ? CHAT_TEMPLATES[role as "Validator" | "Verifier"].map((t) => ({
+        icon: t.icon,
+        title: this.i18nText(`chatTpl_${t.key}_title`),
+        query: this.i18nText(`chatTpl_${t.key}_query`),
+      }))
+      : []);
     this.viewModel.setProperty("/detail", {
       title: (data.invoiceNumber as string) || (data.fileName as string) || "",
       subtitle,
@@ -1891,6 +1938,15 @@ export default class App extends Controller {
       this.viewModel.setProperty("/chatMessages", messages);
       this.scrollChatToBottom(true);
     }
+  }
+
+  /** Ask AI starter card: sends its question as if typed. */
+  public onChatTemplatePress(event: ListBase$ItemPressEvent): void {
+    if (this.viewModel.getProperty("/chatBusy")) return;
+    const query = event.getParameter("listItem")?.getBindingContext("view")?.getProperty("query") as string | undefined;
+    if (!query) return;
+    this.viewModel.setProperty("/chatDraft", query);
+    void this.onChatSend();
   }
 
   public async onChatSend(): Promise<void> {
