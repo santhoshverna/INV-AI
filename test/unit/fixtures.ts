@@ -29,7 +29,6 @@ export function context(over: Partial<SapContext> = {}): SapContext {
     lines: [],
     supplier: null,
     accountAssignments: [],
-    taxCodeSource: null,
     masterErrors: [],
     ...over,
   };
@@ -63,7 +62,10 @@ export function supplier(over: Partial<SupplierMaster> = {}): SupplierMaster {
 export function master(over: Partial<MasterData> = {}): MasterData {
   return {
     supplier: { ok: true, value: supplier() },
-    taxCodes: { source: "sap", codes: { V1: { country: "DE", taxCode: "V1", rate: 19, taxType: "VAT", description: "19%" } } },
+    taxCodes: { ok: true, value: {
+      codes: { V1: { country: "DE", taxCode: "V1", taxProcedure: "TAXD", rate: 19, taxType: "", description: "Input tax 19%" } },
+      items: [{ poItem: "10", taxCode: "V1" }, { poItem: "20", taxCode: "V1" }],
+    } },
     accountAssignments: { ok: true, value: [{ PurchaseOrderItem: "10", GLAccount: "61000000", CostCenter: "1010101" }, { PurchaseOrderItem: "20", GLAccount: "61200000", CostCenter: "1010101" }] },
     glValidity: { ok: true, value: { "61000000": "ok", "61200000": "ok" } },
     ccValidity: { ok: true, value: { "1010101": "ok" } },

@@ -47,7 +47,7 @@ UI (port 8087), so it doesn't touch `npm run hybrid` on 4004. Backend log:
 | 3 | Validator approves | background verification + predictions ran against SAP, no "SAP unavailable" |
 | 4 | Verifier: SAP data panel | "Live from SAP", Header/Items/Tax summary, PO check OK with PO / company code / supplier, PO header, PO items, line → PO item table, Create button present (not clicked) |
 | 5 | Predictions | vendor and PO filled from the PO (rules, source "from PO") |
-| 6 | Master data for Ask AI | `getSupplier` returns the supplier with company data; `getTaxCodes` knows every tax code on the PO (reports whether S/4 or the local table answered) |
+| 6 | Master data for Ask AI | `getSupplier` returns the supplier with company data; `getTaxCodes(purchaseOrder)` (S/4 `TAX_CODE_HELPSet`) returns every tax code on the PO's items |
 | 7 | Ask AI (opt-in) | template "Is the PO received?" queries S4Service, names the PO, charges credits |
 | 8 | Send back | invoice back with the Validator, nothing posted, no posting attempts |
 

@@ -1,7 +1,7 @@
 import cds from "@sap/cds";
 import { buildChecks, emptyMaster, type CheckCategory, type CheckOptions, type DocumentFacts, type MasterData } from "./checks.js";
 import {
-  countryFromCurrency, loadSupplier, loadTaxCodes, poAccountAssignments, validateCostCenters, validateGlAccounts,
+  loadSupplier, loadTaxCodes, poAccountAssignments, validateCostCenters, validateGlAccounts,
   type AccountAssignment, type SupplierMaster,
 } from "./sap-master.js";
 import {
@@ -94,7 +94,6 @@ export interface SapContext {
   // Master data used by the checks (null / [] when unavailable).
   supplier: SupplierMaster | null;
   accountAssignments: AccountAssignment[];
-  taxCodeSource: "sap" | "local" | null;
   masterErrors: string[];
 }
 
@@ -185,7 +184,6 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
     lines: [],
     supplier: null,
     accountAssignments: [],
-    taxCodeSource: null,
     masterErrors: [],
   };
 
@@ -369,16 +367,14 @@ async function loadMaster(ctx: SapContext, invoice: InvoiceForSap, items: ItemFo
   const [glValidity, ccValidity, tax] = await Promise.all([
     gls.length ? validateGlAccounts(po.CompanyCode, gls) : Promise.resolve(null),
     ccs.length ? validateCostCenters(po.CompanyCode, ccs) : Promise.resolve(null),
-    taxCodes.length ? loadTaxCodes(countryFromCurrency(po.DocumentCurrency), taxCodes) : Promise.resolve(null),
+    taxCodes.length ? loadTaxCodes(po.PurchaseOrder) : Promise.resolve(null),
   ]);
 
   ctx.supplier = supplier.ok ? supplier.value : null;
   ctx.accountAssignments = assignments;
-  ctx.taxCodeSource = tax?.source ?? null;
-  for (const [name, l] of [["supplier master", supplier], ["PO account assignment", accountAssignments], ["G/L accounts", glValidity], ["cost centers", ccValidity]] as const) {
+  for (const [name, l] of [["supplier master", supplier], ["PO account assignment", accountAssignments], ["G/L accounts", glValidity], ["cost centers", ccValidity], ["tax codes", tax]] as const) {
     if (l && !l.ok) ctx.masterErrors.push(`${name}: ${l.error}`);
   }
-  if (tax?.error) ctx.masterErrors.push(`tax codes (using local table): ${tax.error}`);
   return { supplier, accountAssignments, glValidity, ccValidity, taxCodes: tax };
 }
 

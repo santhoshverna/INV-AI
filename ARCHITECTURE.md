@@ -278,9 +278,18 @@ Implements the module spec (everything except e-mail / Teams intake).
   unreachable, a category is never "ok", only "info" (not checked).
 - **Master data** (`srv/sap-master.ts`) is read untyped (raw OData V2 GETs) from
   `API_BUSINESS_PARTNER`, `API_GLACCOUNTINCHARTOFACCOUNTS_SRV`,
-  `API_COSTCENTER_SRV` and the custom `ZFI_TAXCODE_SRV` (entity set / field
-  names configurable in `package.json#cds.requires.ZFI_TAXCODE_SRV`; falls
-  back to the local `TaxCodes` table). Any lookup that fails degrades to an
+  `API_COSTCENTER_SRV` (names from `A_CostCenterText`), and tax codes from the custom
+  `ZFI_ODATA_INVOICE_POST_SRV/TAX_CODE_HELPSet` (filtered by `PoNumber`; one
+  row per PO item with tax code, country, tax procedure and description). That
+  service has no rate field, so the rate is read from the description ("Zero
+  Rate" / "exempt" -> 0, "19%" -> 19, CGST + SGST percentages added); when it
+  states none, the tax-amount check reports `info` instead of guessing. There
+  is no local tax-code table.
+  G/L accounts are checked at chart-of-accounts level
+  (`A_GLAccountInChartOfAccounts`: this S/4 release has no company-code entity
+  and no company-code API is active), using
+  `package.json#cds.requires.API_GLACCOUNTINCHARTOFACCOUNTS_SRV.chartOfAccounts`
+  (one chart, or a map by company code with `"*"` as default). Any lookup that fails degrades to an
   `info` check instead of failing the verification.
 - **Predictions** (`srv/predict.ts`, action `predict`, also run after every
   approval): vendor number, PO number, item text, G/L account, cost center.

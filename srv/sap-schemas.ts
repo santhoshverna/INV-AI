@@ -139,32 +139,89 @@ export const SapBpTaxNumberHit = SapBpTaxNumber.extend({ BusinessPartner: key })
 
 // --- G/L accounts and cost centers ----------------------------------------
 
+/** A_GLAccountInChartOfAccounts (the only G/L entity set this S/4 release offers - no company-code level). */
 export const SapGlAccount = z.object({
+  ChartOfAccounts: text,
   GLAccount: key,
   AccountIsBlockedForPosting: flag,
+  AccountIsMarkedForDeletion: flag,
 });
 
 export const SapCostCenter = z.object({
+  ControllingArea: text,
   CostCenter: key,
-  CostCenterName: text,
   ValidityStartDate: text,
   ValidityEndDate: text,
   IsBlkdForPrimaryCostsPosting: flag,
 });
 
-// --- Tax codes (custom ZFI_TAXCODE_SRV, configurable field names) ---------
+/** A_CostCenterText - names live here, not on A_CostCenter. */
+export const SapCostCenterText = z.object({
+  ControllingArea: text,
+  CostCenter: key,
+  CostCenterName: text,
+});
 
-/** Tax-code row schema for the configured field names (package.json#cds.requires.ZFI_TAXCODE_SRV.fields). */
-export function sapTaxCodeSchema(f: { country: string; taxCode: string; rate: string; taxType: string; description: string }) {
-  return z
-    .object({ [f.taxCode]: key, [f.country]: text, [f.rate]: amount, [f.taxType]: text, [f.description]: text })
-    .transform((r) => ({
-      taxCode: r[f.taxCode] as string,
-      country: r[f.country] as string,
-      rate: (r[f.rate] as number | null) ?? 0,
-      taxType: r[f.taxType] as string,
-      description: r[f.description] as string,
-    }));
+/** OData V2 date ("/Date(1293840000000)/" or ISO) -> "yyyy-mm-dd"; "" when empty or unreadable. */
+export function sapDate(v: string): string {
+  const ms = /\/Date\((-?\d+)/.exec(v)?.[1];
+  if (ms) return new Date(Number(ms)).toISOString().slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : "";
+}
+
+// --- Tax codes (ZFI_ODATA_INVOICE_POST_SRV/TAX_CODE_HELPSet) ---------------
+
+/**
+ * Tax code of one PO item, as the custom S/4 service returns it
+ * (`TAX_CODE_HELPSet?$filter=PoNumber eq '...'`). The service has no rate
+ * field, so the rate is read from the description where it is unambiguous
+ * (see taxRateFromDescription). The ABAP field is spelled "Descripition";
+ * "Description" is accepted too in case that gets fixed.
+ */
+export const SapTaxCodeHelp = z
+  .object({
+    PoNumber: key,
+    PoItem: key,
+    TaxCode: text,
+    Country: text,
+    TaxProcedure: text,
+    Descripition: text,
+    Description: text,
+  })
+  .transform((r) => {
+    const description = r.Descripition || r.Description;
+    return {
+      poNumber: r.PoNumber,
+      poItem: r.PoItem.replace(/^0+(?=\d)/, ""),
+      taxCode: r.TaxCode,
+      country: r.Country,
+      taxProcedure: r.TaxProcedure,
+      description,
+      rate: taxRateFromDescription(description),
+      taxType: taxTypeFromDescription(description),
+    };
+  });
+
+/**
+ * Rate (%) stated in a tax-code description, or null when it isn't clear:
+ * "Input VAT Zero Rate" / "exempt" / "nil" -> 0, "Input tax 19%" -> 19,
+ * "CGST 9% + SGST 9%" -> 18 (Indian split codes add up). Anything else -> null,
+ * and the tax-amount check is skipped rather than guessed.
+ */
+export function taxRateFromDescription(description: string): number | null {
+  const d = description.toUpperCase();
+  const pcts = [...d.matchAll(/(\d+(?:[.,]\d+)?)\s*%/g)].map((m) => Number(m[1].replace(",", ".")));
+  if (pcts.length) return /CGST|SGST|UTGST/.test(d) ? pcts.reduce((s, p) => s + p, 0) : pcts[0];
+  if (/\bZERO\b|\bEXEMPT|\bNIL\b|\bNON[- ]?TAXABLE|\bOUT OF SCOPE/.test(d)) return 0;
+  return null;
+}
+
+/** "IGST" | "CGST+SGST" (used by the inter- vs intra-state check) | "" when the description doesn't say. */
+export function taxTypeFromDescription(description: string): string {
+  const d = description.toUpperCase();
+  if (/\bIGST/.test(d)) return "IGST";
+  if (/\bCGST|\bSGST|\bUTGST/.test(d)) return "CGST+SGST";
+  return "";
 }
 
 // --- Parsing ----------------------------------------------------------------

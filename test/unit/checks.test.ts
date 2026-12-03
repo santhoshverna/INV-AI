@@ -92,12 +92,26 @@ test("items: timesheet hours compared with hour-based lines", () => {
   assert.equal(run({ docs: { types: ["timesheet"], timesheetHours: 20 } }).byKey("timesheet")?.status, "warn");
 });
 
-test("tax: amount mismatch errors, unknown code warns, local fallback is reported", () => {
+test("tax: amount mismatch errors, unknown code warns, S/4 unavailable is info", () => {
   assert.equal(run({ inv: { taxAmount: 200 } }).byKey("taxAmount")?.status, "error");
-  const unknown = run({ m: { taxCodes: { source: "local", codes: {} } } });
+  const unknown = run({ m: { taxCodes: { ok: true, value: { codes: {}, items: [] } } } });
   assert.equal(unknown.byKey("taxCode")?.status, "warn");
-  assert.match(unknown.byKey("taxCode")!.message, /local tax-code table/);
+  assert.match(unknown.byKey("taxCode")!.message, /not returned by S\/4/);
   assert.equal(unknown.byKey("taxAmount"), undefined); // can't compute without rates
+  const down = run({ m: { taxCodes: { ok: false, error: "tunnel down" } } });
+  assert.equal(down.byKey("taxCode")?.status, "info");
+  assert.match(down.byKey("taxCode")!.message, /tunnel down/);
+  assert.equal(down.byKey("taxAmount"), undefined);
+});
+
+test("tax: a code whose S/4 description states no rate skips the amount check", () => {
+  const r = run({ m: { taxCodes: { ok: true, value: {
+    codes: { V1: { country: "ZA", taxCode: "V1", taxProcedure: "TAXZA", rate: null, taxType: "", description: "Input VAT standard" } },
+    items: [],
+  } } } });
+  assert.equal(r.byKey("taxCode")?.status, "ok");
+  assert.equal(r.byKey("taxAmount")?.status, "info");
+  assert.match(r.byKey("taxAmount")!.message, /Input VAT standard/);
 });
 
 test("tax: GST split rules and intra/inter-state mismatch", () => {
@@ -113,7 +127,7 @@ test("tax: GST split rules and intra/inter-state mismatch", () => {
   assert.equal(uneven.byKey("gstSplit")?.status, "warn");
   const interstate = run({
     inv: { taxAmount: 225, taxLines: [{ taxType: "CGST", rate: 9, baseAmount: 1250, taxAmount: 112.5 }, { taxType: "SGST", rate: 9, baseAmount: 1250, taxAmount: 112.5 }] },
-    m: { taxCodes: { source: "sap", codes: { V1: { country: "IN", taxCode: "V1", rate: 18, taxType: "IGST", description: "" } } } },
+    m: { taxCodes: { ok: true, value: { codes: { V1: { country: "IN", taxCode: "V1", taxProcedure: "TAXINN", rate: 18, taxType: "IGST", description: "IGST 18%" } }, items: [] } } },
   });
   assert.equal(interstate.byKey("taxType")?.status, "error");
   assert.equal(interstate.byKey("taxAmount")?.status, "ok");

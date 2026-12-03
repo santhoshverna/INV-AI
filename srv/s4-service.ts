@@ -61,9 +61,8 @@ export default class S4Service extends cds.ApplicationService {
     });
 
     this.on("getTaxCodes", async (req) => {
-      const { country, taxCodes } = req.data as { country?: string; taxCodes: string };
-      // Never fails: falls back to the local TaxCodes table and says so in `source`.
-      return JSON.stringify(await loadTaxCodes(opt(country)?.toUpperCase() ?? null, list(taxCodes)));
+      const { purchaseOrder } = req.data as { purchaseOrder: string };
+      return reply(req, await loadTaxCodes(String(purchaseOrder).trim()));
     });
 
     return super.init();

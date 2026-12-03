@@ -201,10 +201,8 @@ test.describe.serial("live SAP: one real invoice from upload to verification", (
     const items = await s4("verifier", `PurchaseOrderItems?$filter=PurchaseOrder eq ${lit(cfg.po)}&$select=PurchaseOrderItem,TaxCode&$top=50`);
     const codes = [...new Set(items.value.map((i: { TaxCode: string }) => i.TaxCode).filter(Boolean))] as string[];
     test.skip(codes.length === 0, `PO ${cfg.po} has no tax codes on its items`);
-    const tax = await fn("verifier", `getTaxCodes(country=null,taxCodes=${lit(codes.join(","))})`);
-    // "local" = the custom ZFI_TAXCODE_SRV wasn't reachable and the app's table answered; report it, don't fail.
-    test.info().annotations.push({ type: "tax-code source", description: `${tax.source}${tax.error ? ` (${tax.error})` : ""}` });
-    for (const code of codes) expect(tax.codes[code], `tax code ${code} unknown (source ${tax.source})`).toBeDefined();
+    const tax = await fn("verifier", `getTaxCodes(purchaseOrder=${lit(cfg.po)})`);
+    for (const code of codes) expect(tax.codes[code], `tax code ${code} not returned by TAX_CODE_HELPSet`).toBeDefined();
   });
 
   test("Ask AI answers a template question with live SAP lookups (opt-in, uses AI credits)", async ({ browser }) => {

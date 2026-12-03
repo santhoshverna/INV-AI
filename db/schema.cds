@@ -204,18 +204,6 @@ entity AiUsage : cuid {
 }
 
 /**
- * Fallback tax-code master used when the S/4 tax-code service (ZFI_TAXCODE_SRV)
- * is unavailable. Same shape as that service's entity.
- */
-entity TaxCodes {
-  key country : String(3);
-  key taxCode : String(2);
-  rate        : Decimal(5,2);
-  taxType     : String(10); // VAT | CGST+SGST | IGST | exempt
-  description : String(100);
-}
-
-/**
  * Audit trail of workflow transitions (submit, approve, reject, post, ...).
  */
 entity WorkflowEvents : cuid, managed {

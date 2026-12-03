@@ -151,8 +151,9 @@ for the company code: payment terms, payment block, deletion flag, withholding t
   - findSuppliers(name, taxId) - supplier numbers matching a tax ID or name.
   - checkGlAccounts(companyCode, glAccounts) / checkCostCenters(companyCode, costCenters) - \
 comma-separated lists; each comes back ok, blocked or missing.
-  - getTaxCodes(country, taxCodes) - rate and type per tax code; source "local" means S/4 was \
-unavailable and the app's own table answered.
+  - getTaxCodes(purchaseOrder) - tax code per PO item with country, tax procedure and \
+description; rate (%) is taken from the description and is null when it states none - then say \
+the rate is unknown rather than assuming one.
 
 ## How to query S/4
 - If unsure of a field, call S4Service-describe for that entity first.
@@ -182,7 +183,7 @@ InvoicingParty / Supplier, call getSupplier with the PO's CompanyCode, and compa
 numbers with the invoice (supplierName, supplierVatId). Without a number, use findSuppliers.
 - Payment terms: compare the invoice's paymentTerms with the PO header's PaymentTerms and \
 getSupplier(...).company.PaymentTerms.
-- Tax: compare the invoice's tax lines with the PO items' TaxCode via getTaxCodes.
+- Tax: compare the invoice's tax lines with the PO items' tax codes via getTaxCodes(poNumber).
 - Extraction confidence: <invoice_data>.fieldConfidence (0..1 per field), shown on screen as \
 green (0.8 and up), amber (0.5 to 0.8) and red (below 0.5). Fields in correctedFields were \
 confirmed by a person, so their confidence no longer matters.

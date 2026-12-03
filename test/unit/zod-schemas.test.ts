@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { parseStored, StoredConfidence, StoredFieldList, StoredSnippets } from "../../srv/stored-json.js";
 import {
   parseSapRow, parseSapRows, SapDataError, SapMaterialDocumentItem, SapPurchaseOrder, SapPurchaseOrderItem,
-  SapSupplierInvoice, sapTaxCodeSchema,
+  SapSupplierInvoice, SapTaxCodeHelp, sapDate, taxRateFromDescription, taxTypeFromDescription,
 } from "../../srv/sap-schemas.js";
 
 // ---------------------------------------------------------------------------
@@ -94,9 +94,34 @@ test("a response that is not a list is rejected", () => {
   assert.throws(() => parseSapRows("A_PurchaseOrderItem", SapPurchaseOrderItem, { error: "x" }), /expected a list of rows, got object/);
 });
 
-test("tax codes use the configured field names", () => {
-  const schema = sapTaxCodeSchema({ country: "Land", taxCode: "Mwskz", rate: "Satz", taxType: "Art", description: "Text" });
-  const [code] = parseSapRows("TaxCodeSet", schema, [{ Mwskz: "V1", Land: "DE", Satz: "19.000", Art: "VAT", Text: null }]);
-  assert.deepEqual(code, { taxCode: "V1", country: "DE", rate: 19, taxType: "VAT", description: "" });
-  assert.throws(() => parseSapRows("TaxCodeSet", schema, [{ Land: "DE", Satz: "19" }]), /Mwskz is missing/);
+test("TAX_CODE_HELPSet rows: PO item unpadded, rate read from the description", () => {
+  const [row] = parseSapRows("TAX_CODE_HELPSet", SapTaxCodeHelp, [{
+    PoNumber: "8300025011", PoItem: "00001", TaxCode: "V2", Country: "ZA", TaxProcedure: "TAXZA", Descripition: "Input VAT Zero Rate",
+  }]);
+  assert.deepEqual(row, {
+    poNumber: "8300025011", poItem: "1", taxCode: "V2", country: "ZA", taxProcedure: "TAXZA",
+    description: "Input VAT Zero Rate", rate: 0, taxType: "",
+  });
+  const [fixed] = parseSapRows("TAX_CODE_HELPSet", SapTaxCodeHelp, [{ PoNumber: "1", PoItem: "10", TaxCode: "V1", Description: "Input tax 19%" }]);
+  assert.equal(fixed.rate, 19);
+  assert.throws(() => parseSapRows("TAX_CODE_HELPSet", SapTaxCodeHelp, [{ PoItem: "00001" }]), /PoNumber is missing/);
+});
+
+test("tax rate and type from a tax-code description", () => {
+  assert.equal(taxRateFromDescription("Input VAT Zero Rate"), 0);
+  assert.equal(taxRateFromDescription("Input tax exempt"), 0);
+  assert.equal(taxRateFromDescription("Input VAT 15%"), 15);
+  assert.equal(taxRateFromDescription("Input VAT 7,5 %"), 7.5);
+  assert.equal(taxRateFromDescription("CGST 2.5% + SGST 2.5% (intra-state)"), 5);
+  assert.equal(taxRateFromDescription("Input VAT standard"), null);
+  assert.equal(taxTypeFromDescription("IGST 18% (inter-state)"), "IGST");
+  assert.equal(taxTypeFromDescription("CGST 9% + SGST 9%"), "CGST+SGST");
+  assert.equal(taxTypeFromDescription("Input VAT Zero Rate"), "");
+});
+
+test("OData V2 dates (cost center validity) become yyyy-mm-dd", () => {
+  assert.equal(sapDate("/Date(253402214400000)/"), "9999-12-31");
+  assert.equal(sapDate("/Date(1293840000000)/"), "2011-01-01");
+  assert.equal(sapDate("2026-12-03T00:00:00"), "2026-12-03");
+  assert.equal(sapDate(""), "");
 });

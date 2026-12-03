@@ -2,8 +2,8 @@ import cds from "@sap/cds";
 import type { z } from "zod";
 import { sapErrorMessage } from "./sap-lookup.js";
 import {
-  parseSapRows, sapTaxCodeSchema, SapBpTaxNumber, SapBpTaxNumberHit, SapCostCenter, SapGlAccount, SapPoAccountAssignment,
-  SapPurchaseOrder, SapPurchaseOrderItemOfPo, SapSupplier, SapSupplierCompany, SapSupplierWithholdingTax,
+  parseSapRows, SapBpTaxNumber, SapBpTaxNumberHit, SapCostCenter, SapCostCenterText, SapGlAccount, sapDate, SapPoAccountAssignment,
+  SapPurchaseOrder, SapPurchaseOrderItemOfPo, SapSupplier, SapSupplierCompany, SapSupplierWithholdingTax, SapTaxCodeHelp,
 } from "./sap-schemas.js";
 
 /**
@@ -14,7 +14,7 @@ import {
  *   API_BUSINESS_PARTNER               supplier, company data, WHT, tax numbers
  *   API_GLACCOUNTINCHARTOFACCOUNTS_SRV G/L account per company code
  *   API_COSTCENTER_SRV                 cost centers
- *   ZFI_TAXCODE_SRV                    tax codes + rates (custom; see TAXCODE_* below)
+ *   ZFI_ODATA_INVOICE_POST_SRV         tax codes of a PO's items (custom TAX_CODE_HELPSet)
  *
  * These services are consumed untyped (raw OData V2 GETs, no imported EDMX),
  * so a missing/unreachable service degrades to `{ ok: false }` and the
@@ -24,20 +24,9 @@ import {
 export const BP = "API_BUSINESS_PARTNER";
 export const GL = "API_GLACCOUNTINCHARTOFACCOUNTS_SRV";
 export const CC = "API_COSTCENTER_SRV";
-export const TAXCODE = "ZFI_TAXCODE_SRV";
+export const TAXCODE = "ZFI_ODATA_INVOICE_POST_SRV";
+const TAXCODE_SET = "TAX_CODE_HELPSet";
 const PO = "ZAPI_PURCHASEORDER_PROCESS_SRV";
-
-// The tax-code service is custom: entity set and field names are configurable
-// in package.json#cds.requires.ZFI_TAXCODE_SRV.{entitySet,fields} once the ABAP
-// team confirms them. Defaults below are an assumption.
-interface TaxCodeServiceConfig {
-  entitySet: string;
-  fields: { country: string; taxCode: string; rate: string; taxType: string; description: string };
-}
-const TAXCODE_DEFAULTS: TaxCodeServiceConfig = {
-  entitySet: "TaxCodeSet",
-  fields: { country: "Country", taxCode: "TaxCode", rate: "Rate", taxType: "TaxType", description: "Description" },
-};
 
 export type Lookup<T> = { ok: true; value: T } | { ok: false; error: string };
 
@@ -53,9 +42,15 @@ export interface SupplierMaster {
 export interface TaxCodeInfo {
   country: string;
   taxCode: string;
-  rate: number;
-  taxType: string;
+  taxProcedure: string;
   description: string;
+  rate: number | null; // from the description; null when it doesn't state one
+  taxType: string; // "IGST" | "CGST+SGST" | ""
+}
+
+export interface PoTaxCodes {
+  codes: Record<string, TaxCodeInfo>; // by tax code
+  items: Array<{ poItem: string; taxCode: string }>; // tax code per PO item (no leading zeros)
 }
 
 export interface AccountAssignment {
@@ -287,23 +282,57 @@ export function poAccountAssignments(purchaseOrder: string): Promise<Lookup<Acco
 }
 
 /** Which of these G/L accounts exist (and aren't posting-blocked) in the company code. */
+/**
+ * Chart of accounts of a company code, from
+ * package.json#cds.requires.API_GLACCOUNTINCHARTOFACCOUNTS_SRV.chartOfAccounts:
+ * either one chart for all company codes ("1000") or a map by company code
+ * ({ "1200": "1000", "*": "1000" }). No company-code API is active in S/4 to
+ * read it from (T001-KTOPL). Null when not configured: then the G/L lookup
+ * isn't restricted to a chart.
+ */
+export function chartOfAccounts(companyCode: string): string | null {
+  const cfg = (cds.env.requires?.[GL] as { chartOfAccounts?: string | Record<string, string> } | undefined)?.chartOfAccounts;
+  if (!cfg) return null;
+  if (typeof cfg === "string") return cfg;
+  return cfg[companyCode] ?? cfg["*"] ?? null;
+}
+
+const glFilter = (companyCode: string): string[] => {
+  const chart = chartOfAccounts(companyCode);
+  return chart ? [`ChartOfAccounts eq ${lit(chart)}`] : [];
+};
+
+/**
+ * Which of these G/L accounts exist and aren't blocked / marked for deletion,
+ * at chart-of-accounts level (A_GLAccountInChartOfAccounts - this S/4 release
+ * has no company-code-level entity, so a block in one company code only is
+ * not seen).
+ */
 export function validateGlAccounts(companyCode: string, accounts: string[]): Promise<Lookup<Record<string, "ok" | "blocked" | "missing">>> {
   return attempt(async () => {
     const wanted = [...new Set(accounts.filter(Boolean))];
     const result: Record<string, "ok" | "blocked" | "missing"> = Object.fromEntries(wanted.map((a) => [a, "missing"]));
     if (!wanted.length) return result;
     const filter = wanted.map((a) => `GLAccount eq ${lit(a.padStart(10, "0"))}`).join(" or ");
-    const hits = await get(GL, `/A_GLAccountInCompanyCode?${q({
-      $filter: `CompanyCode eq ${lit(companyCode)} and (${filter})`,
-      $select: "GLAccount,AccountIsBlockedForPosting",
+    const hits = await get(GL, `/A_GLAccountInChartOfAccounts?${q({
+      $filter: [...glFilter(companyCode), `(${filter})`].join(" and "),
+      $select: "ChartOfAccounts,GLAccount,AccountIsBlockedForPosting,AccountIsMarkedForDeletion",
     })}`, SapGlAccount);
     for (const h of hits) {
       const key = wanted.find((a) => stripZeros(a) === stripZeros(h.GLAccount));
-      if (key) result[key] = h.AccountIsBlockedForPosting ? "blocked" : "ok";
+      if (!key || result[key] === "ok") continue;
+      result[key] = h.AccountIsBlockedForPosting || h.AccountIsMarkedForDeletion ? "blocked" : "ok";
     }
     return result;
   });
 }
+
+/** Valid on `day` (yyyy-mm-dd) by its validity period; an unreadable date counts as open. */
+const validOn = (c: { ValidityStartDate: string; ValidityEndDate: string }, day: string): boolean => {
+  const from = sapDate(c.ValidityStartDate);
+  const to = sapDate(c.ValidityEndDate);
+  return (!from || from <= day) && (!to || to >= day);
+};
 
 /** Which of these cost centers exist, are valid today and aren't blocked for primary postings. */
 export function validateCostCenters(companyCode: string, costCenters: string[]): Promise<Lookup<Record<string, "ok" | "blocked" | "missing">>> {
@@ -315,14 +344,12 @@ export function validateCostCenters(companyCode: string, costCenters: string[]):
     const filter = wanted.map((c) => `CostCenter eq ${lit(c.padStart(10, "0"))}`).join(" or ");
     const hits = await get(CC, `/A_CostCenter?${q({
       $filter: `CompanyCode eq ${lit(companyCode)} and (${filter})`,
-      $select: "CostCenter,ValidityStartDate,ValidityEndDate,IsBlkdForPrimaryCostsPosting",
+      $select: "ControllingArea,CostCenter,ValidityStartDate,ValidityEndDate,IsBlkdForPrimaryCostsPosting",
     })}`, SapCostCenter);
     for (const h of hits) {
       const key = wanted.find((c) => stripZeros(c) === stripZeros(h.CostCenter));
       if (!key) continue;
-      const end = h.ValidityEndDate.slice(0, 10);
-      const valid = !end || end >= today || /Date\(/.test(h.ValidityEndDate);
-      const blocked = h.IsBlkdForPrimaryCostsPosting || !valid;
+      const blocked = h.IsBlkdForPrimaryCostsPosting || !validOn(h, today);
       if (result[key] !== "ok") result[key] = blocked ? "blocked" : "ok";
     }
     return result;
@@ -332,54 +359,57 @@ export function validateCostCenters(companyCode: string, costCenters: string[]):
 /** Lists valid G/L accounts / cost centers of a company code - candidate lists for AI predictions. */
 export function listPostingObjects(companyCode: string): Promise<Lookup<{ glAccounts: Array<{ id: string; text: string }>; costCenters: Array<{ id: string; text: string }> }>> {
   return attempt(async () => {
+    const today = new Date().toISOString().slice(0, 10);
     const [gls, ccs] = await Promise.all([
-      get(GL, `/A_GLAccountInCompanyCode?${q({
-        $filter: `CompanyCode eq ${lit(companyCode)} and AccountIsBlockedForPosting eq false`,
-        $select: "GLAccount",
+      get(GL, `/A_GLAccountInChartOfAccounts?${q({
+        $filter: [...glFilter(companyCode), "AccountIsBlockedForPosting eq false", "AccountIsMarkedForDeletion eq false"].join(" and "),
+        $select: "ChartOfAccounts,GLAccount,AccountIsBlockedForPosting,AccountIsMarkedForDeletion",
         $top: "300",
       })}`, SapGlAccount),
-      get(CC, `/A_CostCenter?${q({ $filter: `CompanyCode eq ${lit(companyCode)}`, $select: "CostCenter,CostCenterName", $top: "300" })}`, SapCostCenter)
-        .catch(() => []),
+      get(CC, `/A_CostCenter?${q({
+        $filter: `CompanyCode eq ${lit(companyCode)}`,
+        $select: "ControllingArea,CostCenter,ValidityStartDate,ValidityEndDate,IsBlkdForPrimaryCostsPosting",
+        $top: "300",
+      })}`, SapCostCenter).catch(() => []),
     ]);
+    const open = ccs.filter((c) => !c.IsBlkdForPrimaryCostsPosting && validOn(c, today));
+    const names = await costCenterNames(open).catch(() => new Map<string, string>());
+    const seen = new Set<string>();
     return {
-      glAccounts: gls.map((g) => ({ id: stripZeros(g.GLAccount), text: "" })),
-      costCenters: ccs.map((c) => ({ id: stripZeros(c.CostCenter), text: c.CostCenterName })),
+      glAccounts: [...new Set(gls.map((g) => stripZeros(g.GLAccount)))].map((id) => ({ id, text: "" })),
+      costCenters: open
+        .map((c) => ({ id: stripZeros(c.CostCenter), text: names.get(`${c.ControllingArea}/${stripZeros(c.CostCenter)}`) ?? "" }))
+        .filter((c) => !seen.has(c.id) && seen.add(c.id)),
     };
   });
 }
 
-/** Tax codes + rates from the Z service; falls back to the app's TaxCodes table. */
-export async function loadTaxCodes(country: string | null, codes: string[]): Promise<{ source: "sap" | "local"; codes: Record<string, TaxCodeInfo>; error?: string }> {
-  const wanted = [...new Set(codes.filter(Boolean))];
-  const result: Record<string, TaxCodeInfo> = {};
-  if (!wanted.length) return { source: "sap", codes: result };
-  const cfg = { ...TAXCODE_DEFAULTS, ...(cds.env.requires?.[TAXCODE] as Partial<TaxCodeServiceConfig> | undefined) };
-  const f = { ...TAXCODE_DEFAULTS.fields, ...(cfg.fields ?? {}) };
-  const remote = await attempt(async () => {
-    const filter = [
-      `(${wanted.map((c) => `${f.taxCode} eq ${lit(c)}`).join(" or ")})`,
-      ...(country ? [`${f.country} eq ${lit(country)}`] : []),
-    ].join(" and ");
-    return get(TAXCODE, `/${cfg.entitySet}?${q({ $filter: filter })}`, sapTaxCodeSchema(f));
-  });
-  if (remote.ok) {
-    for (const r of remote.value) result[r.taxCode] = r;
-    return { source: "sap", codes: result };
-  }
-  const local = (await cds.db.run(
-    SELECT.from("invoiceai.TaxCodes").where({ taxCode: { in: wanted }, ...(country ? { country } : {}) }),
-  )) as Array<Record<string, unknown>>;
-  for (const r of local) {
-    result[str(r.taxCode)] = {
-      country: str(r.country), taxCode: str(r.taxCode), rate: Number(r.rate) || 0,
-      taxType: str(r.taxType), description: str(r.description),
-    };
-  }
-  return { source: "local", codes: result, error: remote.error };
+/** Cost center names (A_CostCenterText, English), by "controllingArea/costCenter"; 40 cost centers per request. */
+async function costCenterNames(ccs: Array<{ ControllingArea: string; CostCenter: string }>): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  const ids = [...new Map(ccs.map((c) => [`${c.ControllingArea}/${c.CostCenter}`, c])).values()];
+  const chunks: Array<typeof ids> = [];
+  for (let i = 0; i < ids.length; i += 40) chunks.push(ids.slice(i, i + 40));
+  const results = await Promise.all(chunks.map((chunk) => get(CC, `/A_CostCenterText?${q({
+    $filter: `Language eq 'EN' and (${chunk.map((c) => `(ControllingArea eq ${lit(c.ControllingArea)} and CostCenter eq ${lit(c.CostCenter)})`).join(" or ")})`,
+    $select: "ControllingArea,CostCenter,CostCenterName",
+  })}`, SapCostCenterText)));
+  for (const t of results.flat()) names.set(`${t.ControllingArea}/${stripZeros(t.CostCenter)}`, t.CostCenterName);
+  return names;
 }
 
-/** Country of a company code (for tax-code lookup), via the supplier-invoice-independent CompanyCode API if present; null when unknown. */
-export function countryFromCurrency(currency: string | null | undefined): string | null {
-  // Pragmatic fallback used when no company-code master is available.
-  return ({ INR: "IN", EUR: "DE", USD: "US", GBP: "GB" } as Record<string, string>)[str(currency).toUpperCase()] ?? null;
+/** Tax codes of a PO's items from S/4 (ZFI_ODATA_INVOICE_POST_SRV/TAX_CODE_HELPSet). */
+export function loadTaxCodes(poNumber: string): Promise<Lookup<PoTaxCodes>> {
+  return attempt(async () => {
+    const rows = await get(TAXCODE, `/${TAXCODE_SET}?${q({ $filter: `PoNumber eq ${lit(poNumber)}` })}`, SapTaxCodeHelp);
+    const codes: Record<string, TaxCodeInfo> = {};
+    for (const r of rows) {
+      if (!r.taxCode) continue;
+      codes[r.taxCode] ??= {
+        country: r.country, taxCode: r.taxCode, taxProcedure: r.taxProcedure,
+        description: r.description, rate: r.rate, taxType: r.taxType,
+      };
+    }
+    return { codes, items: rows.map((r) => ({ poItem: r.poItem, taxCode: r.taxCode })) };
+  });
 }

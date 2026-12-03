@@ -35,7 +35,8 @@
     "test": "node --import tsx --test test/unit/*.test.ts",
     "test:api": "node --import tsx --test test/api/*.test.ts",
     "test:e2e": "playwright test",
-    "test:e2e:sap": "playwright test -c playwright.sap.config.ts"
+    "test:e2e:sap": "playwright test -c playwright.sap.config.ts",
+    "test:theme": "playwright test theme-audit"
   },
   "private": true,
   "imports": {
@@ -104,28 +105,14 @@
         "credentials": {
           "destination": "SAPDCD",
           "path": "/sap/opu/odata/sap/API_GLACCOUNTINCHARTOFACCOUNTS_SRV"
-        }
+        },
+        "chartOfAccounts": "1000"
       },
       "API_COSTCENTER_SRV": {
         "kind": "odata-v2",
         "credentials": {
           "destination": "SAPDCD",
           "path": "/sap/opu/odata/sap/API_COSTCENTER_SRV"
-        }
-      },
-      "ZFI_TAXCODE_SRV": {
-        "kind": "odata-v2",
-        "credentials": {
-          "destination": "SAPDCD",
-          "path": "/sap/opu/odata/sap/ZFI_TAXCODE_SRV"
-        },
-        "entitySet": "TaxCodeSet",
-        "fields": {
-          "country": "Country",
-          "taxCode": "TaxCode",
-          "rate": "Rate",
-          "taxType": "TaxType",
-          "description": "Description"
         }
       },
       "auth": {

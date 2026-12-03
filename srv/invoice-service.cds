@@ -142,8 +142,6 @@ service InvoiceService {
   entity FieldOverrides as projection on my.FieldOverrides;
   @restrict: [{ grant: 'READ' }]
   entity VerificationResults as projection on my.VerificationResults;
-  @restrict: [{ grant: 'READ' }]
-  entity TaxCodes as projection on my.TaxCodes;
 
   // Same visibility as the invoice they belong to: Extractors their own
   // uploads, reviewers everything that left draft.

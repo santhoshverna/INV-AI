@@ -1,5 +1,5 @@
 import type { CheckStatus, InvoiceForSap, ItemForSap, SapCheck, SapContext, SapLineCheck, SapPoItem } from "./sap-lookup.js";
-import type { AccountAssignment, Lookup, SupplierMaster, TaxCodeInfo } from "./sap-master.js";
+import type { AccountAssignment, Lookup, PoTaxCodes, SupplierMaster } from "./sap-master.js";
 import { normTaxId } from "./sap-master.js";
 
 /**
@@ -23,7 +23,7 @@ export interface CheckOptions {
 
 export interface MasterData {
   supplier: Lookup<SupplierMaster | null> | null;
-  taxCodes: { source: "sap" | "local"; codes: Record<string, TaxCodeInfo>; error?: string } | null;
+  taxCodes: Lookup<PoTaxCodes> | null;
   accountAssignments: Lookup<AccountAssignment[]> | null;
   glValidity: Lookup<Record<string, "ok" | "blocked" | "missing">> | null;
   ccValidity: Lookup<Record<string, "ok" | "blocked" | "missing">> | null;
@@ -433,14 +433,27 @@ function taxChecks(ctx: SapContext, invoice: InvoiceForSap, master: MasterData, 
     add(out, "tax", { key: "taxCode", label: "Tax codes", status: "info", invoiceValue: "", sapValue: "", message: "No tax code on the matched PO items." });
     return;
   }
-  const known = master.taxCodes?.codes ?? {};
+  const tax = master.taxCodes;
+  if (!tax || !tax.ok) {
+    add(out, "tax", {
+      key: "taxCode", label: "Tax codes", status: "info", invoiceValue: "", sapValue: codes.join(", "),
+      message: `S/4 tax-code details not available${tax && !tax.ok ? `: ${tax.error}` : ""}.`,
+    });
+    return;
+  }
+  const known = tax.value.codes;
   const unknown = codes.filter((c) => !known[c]);
+  const show = (c: string) => {
+    const k = known[c];
+    if (!k) return c;
+    return k.rate !== null ? `${c} (${k.rate}%)` : `${c} (${k.description || k.taxProcedure})`;
+  };
   add(out, "tax", {
     key: "taxCode", label: "Tax codes", status: unknown.length ? "warn" : "ok",
-    invoiceValue: "", sapValue: codes.map((c) => (known[c] ? `${c} (${known[c].rate}%)` : c)).join(", "),
+    invoiceValue: "", sapValue: codes.map(show).join(", "),
     message: unknown.length
-      ? `Tax code(s) ${unknown.join(", ")} not found${master.taxCodes?.source === "local" ? " in the local tax-code table" : " in S/4"}.`
-      : `Rates from ${master.taxCodes?.source === "local" ? "the local tax-code table (S/4 tax service unavailable)" : "S/4"}.`,
+      ? `Tax code(s) ${unknown.join(", ")} not returned by S/4 for PO ${ctx.purchaseOrder.PurchaseOrder}.`
+      : "Tax codes confirmed by S/4.",
   });
 
   // Intra- vs inter-state: tax code type vs what the invoice charges.
@@ -454,6 +467,14 @@ function taxChecks(ctx: SapContext, invoice: InvoiceForSap, master: MasterData, 
   }
 
   if (unknown.length) return;
+  const noRate = codes.filter((c) => known[c].rate === null);
+  if (noRate.length) {
+    add(out, "tax", {
+      key: "taxAmount", label: "Tax amount", status: "info", invoiceValue: "", sapValue: "",
+      message: `Tax amount not checked: no rate in the S/4 description of ${noRate.map((c) => `${c} ("${known[c].description}")`).join(", ")}.`,
+    });
+    return;
+  }
   let expected = 0;
   for (const l of ctx.lines) {
     const p = ctx.poItems.find((x) => x.PurchaseOrderItem === l.poItem);

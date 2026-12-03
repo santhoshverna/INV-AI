@@ -41,8 +41,8 @@ service S4Service {
   /** Checks cost centers in a company code (exists, valid today, not blocked for primary postings). costCenters is a comma-separated list. Returns JSON { costCenter: "ok" | "blocked" | "missing" }. */
   function checkCostCenters(companyCode: String(4) @mandatory, costCenters: String(500) @mandatory) returns LargeString;
 
-  /** Tax codes with their rate (%) and type, e.g. the TaxCode of PO items. taxCodes is a comma-separated list; country is the ISO code (optional). Returns JSON { source: "sap" | "local", codes: { code: { rate, taxType, description, country } } } - source "local" means the S/4 tax-code service was unavailable and the app's own table was used. */
-  function getTaxCodes(country: String(3), taxCodes: String(200) @mandatory) returns LargeString;
+  /** Tax codes of a purchase order's items, from S/4 (ZFI_ODATA_INVOICE_POST_SRV/TAX_CODE_HELPSet). Returns JSON { codes: { code: { country, taxProcedure, description, rate, taxType } }, items: [{ poItem, taxCode }] } - rate (%) is read from the description and is null when the description states none. */
+  function getTaxCodes(purchaseOrder: String(10) @mandatory) returns LargeString;
 }
 
 annotate S4Service with @protocol: ['odata', 'mcp'];

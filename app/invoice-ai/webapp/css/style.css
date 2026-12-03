@@ -1,91 +1,120 @@
 /* ==========================================================================
-   Invoice AI - "AI lab" theme layer on top of sap_horizon / sap_horizon_dark.
-   Approach: an animated gradient backdrop + glassmorphism panels, built with
-   plain CSS on top of standard sap.m controls (per the project's design
-   guidance - no heavy custom controls). Every animation below is gated
-   behind prefers-reduced-motion at the bottom of the file.
+   Invoice AI - "Synapse" theme layer on top of sap_horizon / sap_horizon_dark.
 
-   All neutral (text/surface/border) colors are CSS custom properties so the
-   whole layer can be re-themed for light mode without duplicating every
-   rule - see the "Light theme" override block right below, keyed off the
-   "sapUiTheme-sap_horizon" class UI5's core Theming module puts on <html>
-   when the Settings dialog's Light option is selected (confirmed live via
-   sap/ui/core/Theming#setTheme - it toggles that class, not a data
-   attribute). Accent colors (purple/cyan/pink) and confidence colors
-   (green/amber/red) stay constant across both themes - only the neutrals
-   that were previously hardcoded to rgba(255,255,255,X) need a light
-   counterpart.
+   Concept: the app as a neural instrument - a dot-grid "neuron field" with
+   soft signal glows behind instrument-style panels (hairline border + a lit
+   top edge, like a circuit trace). Two modes:
+     - Dark:  ink-black page, electric indigo + neural teal signals, tiny
+       amber sparks.
+     - Light: soft sky-blue page, white panels, navy text, deeper blues tuned
+       for contrast.
+   Built with plain CSS on standard sap.m controls.
+
+   All colors are CSS custom properties. The light override block is keyed
+   off the "sapUiTheme-sap_horizon" class UI5's core Theming module puts on
+   <html> when the Settings dialog's Light option is selected (it toggles
+   that class, not a data attribute). --ai-accent-3 is decorative only
+   (backdrop sparks) so it never competes with the confidence colors.
    ========================================================================== */
 
 :root {
-  --ai-accent: #7c5cff;
-  --ai-accent-2: #22d3ee;
-  --ai-accent-3: #ff5ca8;
-  --ai-conf-high: #22c55e;
-  --ai-conf-med: #f5a524;
-  --ai-conf-low: #f43f5e;
+  /* Signals */
+  --ai-accent: #5b6cff;      /* electric indigo */
+  --ai-accent-2: #19d3c5;    /* neural teal     */
+  --ai-accent-3: #ffb547;    /* synapse spark (decorative) */
+  --ai-gradient: linear-gradient(135deg, #5b6cff 0%, #3f9bff 50%, #19d3c5 100%);
 
-  --ai-bg-page: #0b0d17;
-  --ai-glass-bg: rgba(255, 255, 255, 0.05);
-  --ai-glass-border: rgba(255, 255, 255, 0.12);
+  /* Confidence */
+  --ai-conf-high: #34d399;
+  --ai-conf-med: #fbbf24;
+  --ai-conf-low: #fb7185;
 
-  --ai-text-1: #ffffff;
-  --ai-text-2: rgba(255, 255, 255, 0.9);
-  --ai-text-3: rgba(255, 255, 255, 0.85);
-  --ai-text-4: rgba(255, 255, 255, 0.75);
-  --ai-text-5: rgba(255, 255, 255, 0.6);
-  --ai-text-6: rgba(255, 255, 255, 0.55);
-  --ai-text-7: rgba(255, 255, 255, 0.5);
-  --ai-text-8: rgba(255, 255, 255, 0.45);
-  --ai-text-9: rgba(255, 255, 255, 0.35);
-  --ai-text-10: rgba(255, 255, 255, 0.18);
+  /* Page + panels */
+  --ai-bg-page: #05070f;
+  --ai-grid-dot: rgba(148, 163, 255, 0.16);
+  --ai-glass-bg: rgba(16, 21, 40, 0.62);
+  --ai-glass-border: rgba(148, 163, 255, 0.14);
+  --ai-edge-glow: rgba(91, 108, 255, 0.55);
+  --ai-shadow: 0 10px 34px rgba(0, 0, 0, 0.45);
+  --ai-shadow-sm: 0 6px 20px rgba(0, 0, 0, 0.3);
+  --ai-scrim: rgba(3, 5, 12, 0.5);
 
-  --ai-surface-1: rgba(255, 255, 255, 0.03);
-  --ai-surface-1-hover: rgba(255, 255, 255, 0.08);
-  --ai-surface-2: rgba(255, 255, 255, 0.06);
+  /* Text: cool-tinted whites */
+  --ai-text-1: #f1f3ff;
+  --ai-text-2: rgba(232, 236, 255, 0.92);
+  --ai-text-3: rgba(226, 231, 255, 0.86);
+  --ai-text-4: rgba(214, 220, 250, 0.76);
+  --ai-text-5: rgba(206, 213, 245, 0.64);
+  --ai-text-6: rgba(200, 208, 242, 0.58);
+  --ai-text-7: rgba(196, 204, 240, 0.52);
+  --ai-text-8: rgba(190, 199, 236, 0.46);
+  --ai-text-9: rgba(186, 195, 232, 0.36);
+  --ai-text-10: rgba(186, 195, 232, 0.18);
 
-  --ai-border-soft: rgba(255, 255, 255, 0.25);
-  --ai-hero-title-from: #ffffff;
+  --ai-surface-1: rgba(148, 163, 255, 0.04);
+  --ai-surface-1-hover: rgba(148, 163, 255, 0.1);
+  --ai-surface-2: rgba(148, 163, 255, 0.07);
 
-  --ai-scroll-thumb-ff: rgba(255, 255, 255, 0.25);
-  --ai-scroll-thumb: rgba(255, 255, 255, 0.2);
-  --ai-scroll-thumb-hover: rgba(255, 255, 255, 0.35);
+  --ai-border-soft: rgba(148, 163, 255, 0.28);
+  --ai-hero-title-from: #f1f3ff;
+
+  --ai-scroll-thumb-ff: rgba(148, 163, 255, 0.28);
+  --ai-scroll-thumb: rgba(148, 163, 255, 0.22);
+  --ai-scroll-thumb-hover: rgba(148, 163, 255, 0.4);
+
+  --ai-link: #9aa5ff;
 }
 
 /* ---------------------------------------------------------------------- */
-/* Light theme                                                              */
+/* Light theme - soft sky blue                                              */
 /* ---------------------------------------------------------------------- */
 
 html.sapUiTheme-sap_horizon {
-  --ai-bg-page: #eef1f7;
-  --ai-glass-bg: rgba(255, 255, 255, 0.55);
-  --ai-glass-border: rgba(15, 23, 42, 0.1);
+  --ai-accent: #1d5fd1;
+  --ai-accent-2: #0a78b8;
+  --ai-accent-3: #60a5fa;
+  --ai-gradient: linear-gradient(135deg, #1d5fd1 0%, #1f7fe0 50%, #0ea5e9 100%);
 
-  --ai-text-1: #14171f;
-  --ai-text-2: rgba(15, 23, 42, 0.88);
-  --ai-text-3: rgba(15, 23, 42, 0.82);
-  --ai-text-4: rgba(15, 23, 42, 0.7);
-  --ai-text-5: rgba(15, 23, 42, 0.62);
-  --ai-text-6: rgba(15, 23, 42, 0.58);
-  --ai-text-7: rgba(15, 23, 42, 0.52);
-  --ai-text-8: rgba(15, 23, 42, 0.45);
-  --ai-text-9: rgba(15, 23, 42, 0.38);
-  --ai-text-10: rgba(15, 23, 42, 0.18);
+  --ai-conf-high: #15935f;
+  --ai-conf-med: #c27806;
+  --ai-conf-low: #db2f55;
 
-  --ai-surface-1: rgba(15, 23, 42, 0.035);
-  --ai-surface-1-hover: rgba(15, 23, 42, 0.07);
-  --ai-surface-2: rgba(15, 23, 42, 0.045);
+  --ai-bg-page: #e4effc;
+  --ai-grid-dot: rgba(29, 95, 209, 0.15);
+  --ai-glass-bg: rgba(255, 255, 255, 0.82);
+  --ai-glass-border: rgba(29, 78, 160, 0.13);
+  --ai-edge-glow: rgba(29, 95, 209, 0.35);
+  --ai-shadow: 0 8px 28px rgba(20, 60, 130, 0.1);
+  --ai-shadow-sm: 0 4px 14px rgba(20, 60, 130, 0.08);
+  --ai-scrim: rgba(13, 34, 64, 0.3);
 
-  --ai-border-soft: rgba(15, 23, 42, 0.18);
-  --ai-hero-title-from: #14171f;
+  --ai-text-1: #0d2240;
+  --ai-text-2: rgba(13, 34, 64, 0.9);
+  --ai-text-3: rgba(13, 34, 64, 0.84);
+  --ai-text-4: rgba(13, 34, 64, 0.74);
+  --ai-text-5: rgba(13, 34, 64, 0.66);
+  --ai-text-6: rgba(13, 34, 64, 0.62);
+  --ai-text-7: rgba(13, 34, 64, 0.56);
+  --ai-text-8: rgba(13, 34, 64, 0.49);
+  --ai-text-9: rgba(13, 34, 64, 0.4);
+  --ai-text-10: rgba(13, 34, 64, 0.16);
 
-  --ai-scroll-thumb-ff: rgba(15, 23, 42, 0.22);
-  --ai-scroll-thumb: rgba(15, 23, 42, 0.18);
-  --ai-scroll-thumb-hover: rgba(15, 23, 42, 0.32);
+  --ai-surface-1: rgba(29, 95, 209, 0.04);
+  --ai-surface-1-hover: rgba(29, 95, 209, 0.09);
+  --ai-surface-2: rgba(29, 95, 209, 0.06);
+
+  --ai-border-soft: rgba(29, 78, 160, 0.24);
+  --ai-hero-title-from: #0d2240;
+
+  --ai-scroll-thumb-ff: rgba(29, 78, 160, 0.24);
+  --ai-scroll-thumb: rgba(29, 78, 160, 0.2);
+  --ai-scroll-thumb-hover: rgba(29, 78, 160, 0.34);
+
+  --ai-link: #1d5fd1;
 }
 
 /* ---------------------------------------------------------------------- */
-/* Backdrop                                                                */
+/* Backdrop: neuron field + signal glows + scan beam                       */
 /* ---------------------------------------------------------------------- */
 
 .aiRoot,
@@ -100,24 +129,46 @@ html.sapUiTheme-sap_horizon {
   background: var(--ai-bg-page);
 }
 
+/* Performance: the backdrop is deliberately static - no filter: blur and no
+   animation. An animated full-viewport layer repaints every frame and makes
+   every backdrop-filter panel above it re-blur too (measured with
+   test/e2e/theme-audit.spec.ts: 14-17 fps on a 768x1024 viewport with the
+   old animated backdrop, ~60 fps static). */
+
+/* Layer 1: dot-grid "neurons" (two offset grids = a hex-like lattice),
+   faded toward the edges; plus a few brighter firing synapses. Static. */
 .aiBackdrop::before {
   content: "";
   position: absolute;
-  inset: -20%;
+  inset: 0;
   z-index: 0;
   background:
-    radial-gradient(40% 35% at 15% 20%, rgba(124, 92, 255, 0.35), transparent 60%),
-    radial-gradient(35% 30% at 85% 15%, rgba(34, 211, 238, 0.28), transparent 60%),
-    radial-gradient(45% 40% at 60% 90%, rgba(255, 92, 168, 0.22), transparent 60%);
-  filter: blur(40px);
-  animation: aiAurora 24s ease-in-out infinite alternate;
+    radial-gradient(circle at 18% 22%, var(--ai-accent-2) 0 1.6px, transparent 2.4px),
+    radial-gradient(circle at 72% 14%, var(--ai-accent) 0 1.6px, transparent 2.4px),
+    radial-gradient(circle at 86% 64%, var(--ai-accent-3) 0 1.4px, transparent 2.2px),
+    radial-gradient(circle at 34% 78%, var(--ai-accent) 0 1.4px, transparent 2.2px),
+    radial-gradient(circle, var(--ai-grid-dot) 0 1px, transparent 1.4px) 0 0 / 26px 26px,
+    radial-gradient(circle, var(--ai-grid-dot) 0 0.8px, transparent 1.2px) 13px 13px / 26px 26px;
+  -webkit-mask-image: radial-gradient(120% 90% at 50% 30%, #000 35%, transparent 85%);
+  mask-image: radial-gradient(120% 90% at 50% 30%, #000 35%, transparent 85%);
   pointer-events: none;
 }
 
-@keyframes aiAurora {
-  0%   { transform: translate3d(0, 0, 0) scale(1); }
-  50%  { transform: translate3d(2%, -3%, 0) scale(1.08); }
-  100% { transform: translate3d(-3%, 2%, 0) scale(1.03); }
+/* Layer 2: soft signal glows. Radial gradients are already soft, so no blur
+   filter is needed. */
+.aiBackdrop::after {
+  content: "";
+  position: absolute;
+  inset: -10%;
+  z-index: 0;
+  background:
+    radial-gradient(40% 34% at 12% 8%, color-mix(in srgb, var(--ai-accent) 26%, transparent), transparent 70%),
+    radial-gradient(36% 32% at 92% 92%, color-mix(in srgb, var(--ai-accent-2) 18%, transparent), transparent 70%);
+  pointer-events: none;
+}
+
+html.sapUiTheme-sap_horizon .aiBackdrop::after {
+  opacity: 0.55;
 }
 
 .aiShell,
@@ -134,9 +185,10 @@ html.sapUiTheme-sap_horizon {
   background: var(--ai-glass-bg) !important;
   border: 1px solid var(--ai-glass-border) !important;
   border-radius: 16px !important;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  /* inset top highlight = the "lit circuit trace" edge */
+  box-shadow: inset 0 1px 0 var(--ai-edge-glow), var(--ai-shadow);
   margin-bottom: 0.75rem;
   overflow: hidden;
 }
@@ -162,11 +214,11 @@ html.sapUiTheme-sap_horizon {
   font-size: 2rem;
   color: var(--ai-accent-2);
   margin-right: 0.75rem;
-  filter: drop-shadow(0 0 12px rgba(34, 211, 238, 0.6));
+  filter: drop-shadow(0 0 12px color-mix(in srgb, var(--ai-accent-2) 60%, transparent));
 }
 
 .aiHeroTitle {
-  background: linear-gradient(90deg, var(--ai-hero-title-from), var(--ai-accent-2));
+  background: linear-gradient(90deg, var(--ai-hero-title-from) 25%, var(--ai-accent) 70%, var(--ai-accent-2));
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -435,7 +487,7 @@ html.sapUiTheme-sap_horizon {
 
 .aiDropzoneInner:hover {
   border-color: var(--ai-accent-2);
-  background: rgba(34, 211, 238, 0.06);
+  background: color-mix(in srgb, var(--ai-accent-2) 6%, transparent);
 }
 
 .aiDropIcon {
@@ -567,7 +619,7 @@ html.sapUiTheme-sap_horizon {
 }
 
 .aiParseButton {
-  box-shadow: 0 0 18px rgba(124, 92, 255, 0.45);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--ai-accent) 45%, transparent);
 }
 
 .aiStrip {
@@ -593,7 +645,9 @@ html.sapUiTheme-sap_horizon {
 .aiFieldRow[data-tier="med"]  { border-left-color: var(--ai-conf-med); }
 .aiFieldRow[data-tier="low"]  {
   border-left-color: var(--ai-conf-low);
-  animation: aiLowConfPulse 2.2s ease-in-out infinite;
+  /* a few pulses to draw the eye, then rest: an infinite box-shadow
+     animation on every low-confidence row repainted the list constantly */
+  animation: aiLowConfPulse 2.2s ease-in-out 3;
 }
 
 .aiFieldLabel {
@@ -672,13 +726,13 @@ html.sapUiTheme-sap_horizon {
   width: 48px;
   height: 48px;
   border-radius: 14px;
-  background: linear-gradient(135deg, var(--ai-accent), var(--ai-accent-2));
+  background: var(--ai-gradient);
   color: #fff !important;
   font-size: 1.35rem !important;
   display: flex !important;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 8px 24px rgba(124, 92, 255, 0.35);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--ai-accent) 35%, transparent);
   margin-bottom: 0.25rem;
 }
 
@@ -758,7 +812,7 @@ html.sapUiTheme-sap_horizon {
   width: 30px;
   height: 30px;
   border-radius: 8px;
-  background: rgba(124, 92, 255, 0.14);
+  background: color-mix(in srgb, var(--ai-accent) 14%, transparent);
   color: var(--ai-accent) !important;
   font-size: 0.9rem !important;
   display: flex !important;
@@ -767,7 +821,7 @@ html.sapUiTheme-sap_horizon {
 }
 
 html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
-  color: #5b3fe0 !important;
+  color: var(--ai-accent) !important;
 }
 
 .aiChatTemplateTitle {
@@ -828,7 +882,7 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
   height: 26px;
   margin-top: 0.15rem;
   border-radius: 999px;
-  background: linear-gradient(135deg, var(--ai-accent), var(--ai-accent-2));
+  background: var(--ai-gradient);
   color: #fff;
   font-size: 0.8rem;
   display: flex;
@@ -844,7 +898,7 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
 .aiChatBubbleRow[data-role="user"] .aiChatBubble {
   max-width: 78%;
   padding: 0.55rem 0.9rem;
-  background: rgba(124, 92, 255, 0.16);
+  background: color-mix(in srgb, var(--ai-accent) 16%, transparent);
   border: 1px solid var(--ai-glass-border);
 }
 
@@ -866,8 +920,8 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
 }
 
 .aiToolCallChip {
-  background: rgba(34, 211, 238, 0.1) !important;
-  border: 1px solid rgba(34, 211, 238, 0.3) !important;
+  background: color-mix(in srgb, var(--ai-accent-2) 10%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--ai-accent-2) 30%, transparent) !important;
   border-radius: 999px !important;
   padding: 0.15rem 0.6rem;
   margin-bottom: 0.25rem;
@@ -899,9 +953,9 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
   border-radius: 26px;
   background: var(--ai-glass-bg);
   border: 1px solid var(--ai-glass-border);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: var(--ai-shadow-sm);
 }
 
 .aiChatInput.sapMInputBase,
@@ -926,7 +980,7 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
 
 .aiChatInputBar:focus-within {
   border-color: var(--ai-accent);
-  box-shadow: 0 0 0 3px rgba(124, 92, 255, 0.18), 0 8px 24px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ai-accent) 18%, transparent), var(--ai-shadow-sm);
 }
 
 .aiChatSendBtn.sapMBtn {
@@ -963,8 +1017,8 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
 }
 
 @keyframes aiLowConfPulse {
-  0%, 100% { box-shadow: 0 0 0 rgba(244, 63, 94, 0); }
-  50%      { box-shadow: 0 0 10px rgba(244, 63, 94, 0.35); }
+  0%, 100% { box-shadow: 0 0 0 transparent; }
+  50%      { box-shadow: 0 0 10px color-mix(in srgb, var(--ai-conf-low) 35%, transparent); }
 }
 
 /* ---------------------------------------------------------------------- */
@@ -1005,6 +1059,7 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
 
 @media (prefers-reduced-motion: reduce) {
   .aiBackdrop::before,
+  .aiBackdrop::after,
   .aiBusyPill,
   .aiInvoiceStatusIcon[data-status="parsing"],
   .aiFieldRow[data-tier="low"] {
@@ -1058,7 +1113,7 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
   width: 28px;
   height: 28px;
   border-radius: 999px;
-  background: linear-gradient(135deg, var(--ai-accent), var(--ai-accent-2));
+  background: var(--ai-gradient);
   color: #fff;
   font-size: 0.85rem;
   display: flex;
@@ -1119,8 +1174,8 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
   border: 1px solid var(--ai-glass-border) !important;
   border-radius: 16px !important;
   background: var(--ai-glass-bg) !important;
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   overflow: hidden;
   transition: transform 0.15s ease, box-shadow 0.15s ease, border-color 0.15s ease;
 }
@@ -1146,7 +1201,7 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
 
 .aiTile[data-selected="true"] {
   border-color: var(--tile-color) !important;
-  box-shadow: 0 0 0 1px var(--tile-color), 0 10px 30px rgba(0, 0, 0, 0.3);
+  box-shadow: 0 0 0 1px var(--tile-color), var(--ai-shadow);
 }
 
 .aiTileInner {
@@ -1292,9 +1347,9 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
   border-radius: 16px;
   background: var(--ai-glass-bg);
   border: 1px solid var(--ai-glass-border);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: var(--ai-shadow);
 }
 
 .aiSidePane > .aiDocWrap,
@@ -1606,7 +1661,7 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
 }
 
 .aiPrimaryUpload .sapMBtnInner {
-  background: linear-gradient(135deg, var(--ai-accent), var(--ai-accent-2)) !important;
+  background: var(--ai-gradient) !important;
   border: none !important;
   color: #fff !important;
   height: 2.5rem;
@@ -1626,8 +1681,8 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
   border: 1px solid var(--ai-glass-border);
   border-radius: 18px;
   background: var(--ai-glass-bg);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   overflow: hidden;
 }
 
@@ -1974,7 +2029,7 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
 /* Four panels around the target: blurred + dimmed so the page recedes */
 .aiTourShade {
   position: fixed;
-  background: rgba(5, 8, 20, 0.45);
+  background: var(--ai-scrim);
   backdrop-filter: blur(6px) saturate(0.8);
   -webkit-backdrop-filter: blur(6px) saturate(0.8);
   transition: top 0.25s ease, left 0.25s ease, width 0.25s ease, height 0.25s ease;
@@ -2012,4 +2067,110 @@ html.sapUiTheme-sap_horizon .aiChatTemplateIcon {
   .aiTourRing {
     transition: none;
   }
+}
+
+/* ===========================================================================
+   Synapse accents on standard SAP controls
+   Horizon compiles its colors to fixed values (not live CSS variables), so
+   the few controls that carry brand color are re-tinted here explicitly.
+   =========================================================================== */
+html,
+body.sapUiBody {
+  background: var(--ai-bg-page);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--ai-accent) 35%, transparent);
+}
+
+/* Instrument-panel edge on the other large surfaces */
+.aiSidePane,
+.aiOverview {
+  box-shadow: inset 0 1px 0 var(--ai-edge-glow), var(--ai-shadow);
+}
+
+/* Emphasized buttons: the signal gradient */
+.aiRoot .sapMBtnInner.sapMBtnEmphasized,
+.sapMDialog .sapMBtnInner.sapMBtnEmphasized,
+.sapMPopover .sapMBtnInner.sapMBtnEmphasized {
+  background: var(--ai-gradient) !important;
+  border-color: transparent !important;
+  color: #fff !important;
+}
+
+.aiRoot .sapMBtnInner.sapMBtnEmphasized .sapMBtnIcon,
+.aiRoot .sapMBtnInner.sapMBtnEmphasized .sapMBtnContent,
+.sapMDialog .sapMBtnInner.sapMBtnEmphasized .sapMBtnIcon,
+.sapMDialog .sapMBtnInner.sapMBtnEmphasized .sapMBtnContent,
+.sapMPopover .sapMBtnInner.sapMBtnEmphasized .sapMBtnIcon,
+.sapMPopover .sapMBtnInner.sapMBtnEmphasized .sapMBtnContent {
+  color: #fff !important;
+}
+
+.aiRoot .sapMBtn:hover > .sapMBtnInner.sapMBtnEmphasized,
+.sapMDialog .sapMBtn:hover > .sapMBtnInner.sapMBtnEmphasized,
+.sapMPopover .sapMBtn:hover > .sapMBtnInner.sapMBtnEmphasized {
+  filter: brightness(1.1) saturate(1.05);
+}
+
+/* Segmented buttons (role switch, theme picker, side-pane switch) */
+/* Style the rounded inner pill: the outer <li> is a taller, square box, so
+   painting it left an offset rectangle behind the selected segment. */
+.aiRoot .sapMSegBBtn.sapMSegBBtnSel .sapMSegBBtnInner,
+.sapMDialog .sapMSegBBtn.sapMSegBBtnSel .sapMSegBBtnInner {
+  background: color-mix(in srgb, var(--ai-accent) 22%, var(--ai-bg-page)) !important;
+  border-color: var(--ai-accent) !important;
+  color: var(--ai-text-1) !important;
+}
+
+.aiRoot .sapMSegBBtn.sapMSegBBtnSel .sapUiIcon,
+.sapMDialog .sapMSegBBtn.sapMSegBBtnSel .sapUiIcon {
+  color: var(--ai-accent-2) !important;
+}
+
+/* Switch "on" track */
+.sapMSwtOn .sapMSwtTrack {
+  background: var(--ai-accent) !important;
+  border-color: var(--ai-accent) !important;
+}
+
+/* Tabs: selected tab text + indicator */
+.aiRoot .sapMITBFilter.sapMITBSelected .sapMITBText,
+.aiRoot .sapMITBFilter.sapMITBSelected .sapMITBFilterIcon {
+  color: var(--ai-accent-2) !important;
+}
+
+.aiRoot .sapMITBFilter.sapMITBSelected .sapMITBContentArrow::after {
+  background: var(--ai-gradient) !important;
+}
+
+/* Links */
+.aiRoot .sapMLnk:not(.sapMLnkDsbl),
+.sapMDialog .sapMLnk:not(.sapMLnkDsbl) {
+  color: var(--ai-link);
+}
+
+/* Settings dialog: same panel language as the page */
+.aiSettingsDialog.sapMDialog {
+  box-shadow: inset 0 1px 0 var(--ai-edge-glow), var(--ai-shadow) !important;
+}
+
+/* Tab header: blend into the page instead of SAP's solid bar */
+.aiRoot .sapMITH {
+  background: transparent !important;
+  box-shadow: inset 0 -1px 0 var(--ai-glass-border) !important;
+}
+
+.aiRoot .sapMITBContainerContent,
+.aiRoot .sapMITBContent {
+  background: transparent !important;
+}
+
+/* Table header row: SAP paints the cells, not just the row */
+.aiRoot .sapMListTblHeader,
+.aiRoot .sapMListTblHeader .sapMListTblCell,
+.aiRoot .sapMListTblHeader .sapMListTblHighlightCell,
+.aiRoot .sapMListTblHeader .sapMListTblNavigatedCell,
+.aiRoot .sapMListTblHeader .sapMListTblNavCol {
+  background: var(--ai-surface-2) !important;
 }

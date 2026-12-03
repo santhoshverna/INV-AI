@@ -20,6 +20,9 @@ const UI_PORT = 8086;
 
 export default defineConfig({
   testDir: "test/e2e",
+  // The theme audit (npm run test:theme) uploads the same sample as the
+  // workflow suite, so it only runs when asked for by name.
+  testIgnore: process.argv.some((a) => a.includes("theme-audit")) ? undefined : ["**/theme-audit.spec.ts"],
   fullyParallel: false,
   workers: 1,
   timeout: 180_000,
