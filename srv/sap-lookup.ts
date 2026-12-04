@@ -88,7 +88,18 @@ export interface SapContext {
     InvoiceGrossAmount: number;
     DocumentCurrency: string;
     SupplierInvoiceStatus: string;
+    InvoicingParty: string;
   }>;
+  /** Vendor the duplicate check ran for (no leading zeros; "" = unknown, reference only). */
+  duplicateVendor: string;
+  /** Same reference posted by other vendors - not duplicates, shown for information. */
+  sameReferenceOtherVendors: Array<{ SupplierInvoice: string; FiscalYear: string; InvoicingParty: string }>;
+  /**
+   * Tax codes of the matched PO items when every one of them is 0% (e.g. ZA
+   * V2 "Input VAT Zero Rate"), else null. The invoice is then posted without
+   * tax: gross = net, whatever gross/tax the document prints.
+   */
+  zeroRatedTaxCodes: string[] | null;
   checks: SapCheck[];
   lines: SapLineCheck[];
   // Master data used by the checks (null / [] when unavailable).
@@ -160,6 +171,51 @@ export function sapErrorMessage(err: unknown): string {
   return e?.reason?.message ?? e?.message ?? String(err);
 }
 
+/**
+ * Vendor the invoice will be posted for: the PO's invoicing party (else its
+ * supplier), which is what S/4 books a PO-based invoice to; without a PO the
+ * Verifier's vendor. No leading zeros.
+ */
+export function duplicateVendor(
+  invoice: { supplierNumber?: string | null },
+  po: { InvoicingParty: string; Supplier: string } | null,
+): string {
+  return stripZeros((po?.InvoicingParty || po?.Supplier || invoice.supplierNumber || "").trim());
+}
+
+/**
+ * Splits the S/4 invoices carrying the same supplier reference into real
+ * duplicates (same vendor; all of them when the vendor is unknown) and
+ * same-reference invoices of other vendors. Reversed / reversal documents
+ * are ignored.
+ */
+export function splitDuplicates(
+  rows: Array<{
+    SupplierInvoice: string; FiscalYear: string; DocumentDate: string; InvoiceGrossAmount: number | null;
+    DocumentCurrency: string; SupplierInvoiceStatus: string; IsReversed: boolean; IsReversal: boolean; InvoicingParty: string;
+  }>,
+  vendor: string,
+): Pick<SapContext, "duplicates" | "sameReferenceOtherVendors"> {
+  const live = rows.filter((d) => !d.IsReversed && !d.IsReversal);
+  const sameVendor = (d: { InvoicingParty: string }) => !vendor || stripZeros(d.InvoicingParty.trim()) === stripZeros(vendor);
+  return {
+    duplicates: live.filter(sameVendor).map((d) => ({
+      SupplierInvoice: d.SupplierInvoice,
+      FiscalYear: d.FiscalYear,
+      DocumentDate: d.DocumentDate,
+      InvoiceGrossAmount: d.InvoiceGrossAmount ?? 0,
+      DocumentCurrency: d.DocumentCurrency,
+      SupplierInvoiceStatus: d.SupplierInvoiceStatus,
+      InvoicingParty: stripZeros(d.InvoicingParty),
+    })),
+    sameReferenceOtherVendors: live.filter((d) => !sameVendor(d)).map((d) => ({
+      SupplierInvoice: d.SupplierInvoice,
+      FiscalYear: d.FiscalYear,
+      InvoicingParty: stripZeros(d.InvoicingParty),
+    })),
+  };
+}
+
 async function remote(name: string) {
   return cds.connect.to(name);
 }
@@ -180,6 +236,9 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
     purchaseOrder: null,
     poItems: [],
     duplicates: [],
+    duplicateVendor: "",
+    sameReferenceOtherVendors: [],
+    zeroRatedTaxCodes: null,
     checks: [],
     lines: [],
     supplier: null,
@@ -314,26 +373,23 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
     }
 
     // --- Duplicate check -------------------------------------------------
+    // A duplicate is the same supplier reference for the same vendor (as in
+    // S/4's own MIRO duplicate check). The same reference from another vendor
+    // is a different invoice and must not block posting.
     if (invoice.invoiceNumber) {
-      const dups = parseSapRows("A_SupplierInvoice", SapSupplierInvoice.omit({ SupplierInvoiceIsCreditMemo: true }), await si.run(
+      const vendor = duplicateVendor(invoice, ctx.purchaseOrder);
+      ctx.duplicateVendor = vendor;
+      const reference = invoice.invoiceNumber.slice(0, 16);
+      const sameRef = parseSapRows("A_SupplierInvoice", SapSupplierInvoice.omit({ SupplierInvoiceIsCreditMemo: true }), await si.run(
         SELECT.from(`${SI}.A_SupplierInvoice`)
           .columns(
             "SupplierInvoice", "FiscalYear", "DocumentDate", "InvoiceGrossAmount", "DocumentCurrency",
-            "SupplierInvoiceStatus", "IsReversed", "IsReversal",
+            "SupplierInvoiceStatus", "IsReversed", "IsReversal", "InvoicingParty", "CompanyCode",
           )
-          .where({ SupplierInvoiceIDByInvcgParty: invoice.invoiceNumber })
-          .limit(20),
+          .where({ SupplierInvoiceIDByInvcgParty: reference })
+          .limit(200),
       ));
-      ctx.duplicates = dups
-        .filter((d) => !d.IsReversed && !d.IsReversal)
-        .map((d) => ({
-          SupplierInvoice: d.SupplierInvoice,
-          FiscalYear: d.FiscalYear,
-          DocumentDate: d.DocumentDate,
-          InvoiceGrossAmount: d.InvoiceGrossAmount ?? 0,
-          DocumentCurrency: d.DocumentCurrency,
-          SupplierInvoiceStatus: d.SupplierInvoiceStatus,
-        }));
+      Object.assign(ctx, splitDuplicates(sameRef, vendor));
     }
   } catch (err) {
     ctx.available = false;
@@ -443,7 +499,10 @@ export async function postSupplierInvoice(
     SupplierInvoiceIDByInvcgParty: invoice.invoiceNumber.slice(0, 16),
     InvoicingParty: po.InvoicingParty || po.Supplier,
     DocumentCurrency: currency,
-    InvoiceGrossAmount: num(invoice.grossAmount)!.toFixed(2),
+    // Zero-rated PO: gross = net (see postInvoiceViaZfi).
+    InvoiceGrossAmount: (ctx.zeroRatedTaxCodes
+      ? lines.reduce((s, l) => s + Number(l.SupplierInvoiceItemAmount), 0)
+      : num(invoice.grossAmount)!).toFixed(2),
     TaxIsCalculatedAutomatically: true,
     DocumentHeaderText: `Invoice AI ${invoice.invoiceNumber}`.slice(0, 25),
     to_SuplrInvcItemPurOrdRef: { results: lines },

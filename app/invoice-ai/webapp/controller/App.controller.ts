@@ -207,8 +207,10 @@ interface SapContext {
   }>;
   duplicates: Array<{
     SupplierInvoice: string; FiscalYear: string; DocumentDate: string; InvoiceGrossAmount: number;
-    DocumentCurrency: string; SupplierInvoiceStatus: string;
+    DocumentCurrency: string; SupplierInvoiceStatus: string; InvoicingParty?: string;
   }>;
+  /** Set when every matched PO tax code is 0%: posted without tax, gross = net. */
+  zeroRatedTaxCodes?: string[] | null;
   checks: Array<{ key: string; label: string; status: string; invoiceValue: string; sapValue: string; message: string; category?: string }>;
   lines: Array<{
     itemId: string; lineNo: number; description: string; quantity: number | null; unitPrice: number | null;
@@ -436,6 +438,8 @@ export default class App extends Controller {
       lines: [] as Array<{ itemId: string; poItem: string; glAccount: string; costCenter: string; itemText: string }>,
       checks: [] as unknown[],
       duplicates: [] as unknown[],
+      /** Gross that will be sent to S/4 (= net of the lines for a zero-rated PO), null = invoice gross. */
+      postingGross: null as number | null,
       errorCount: 0,
       categories: [] as unknown[],
       vendorInput: "",
@@ -1304,6 +1308,9 @@ export default class App extends Controller {
         : predictions ? this.predictionHint(predictions.poNumber) : "",
       predictedText: predictions ? this.i18nText("predictedAt", [this.formatDateTime(predictions.predictedAt)]) : this.i18nText("notPredicted"),
       predictionNotes: (predictions?.notes ?? []).map((text) => ({ text })),
+      postingGross: ctx.zeroRatedTaxCodes
+        ? Math.round(ctx.lines.reduce((s, l) => s + (l.amount ?? (l.quantity ?? 0) * (l.unitPrice ?? 0)), 0) * 100) / 100
+        : null,
       duplicates: ctx.duplicates.map((d) => ({
         title: `${d.SupplierInvoice} / ${d.FiscalYear}`,
         description: `${d.DocumentDate} · ${fmtMoney(d.InvoiceGrossAmount)} ${d.DocumentCurrency} · ${this.i18nText("sapStatus")} ${d.SupplierInvoiceStatus}`,
@@ -1413,7 +1420,10 @@ export default class App extends Controller {
       return;
     }
     const d = this.current ?? {};
-    const text = this.i18nText("postConfirm", [d.invoiceNumber, sap.purchaseOrder.PurchaseOrder, d.grossAmount, d.currency])
+    const text = this.i18nText("postConfirm", [d.invoiceNumber, sap.purchaseOrder.PurchaseOrder, sap.postingGross ?? d.grossAmount, d.currency])
+      + (sap.postingGross !== null ? `
+
+${this.i18nText("postConfirmZeroTax")}` : "")
       + (sap.errorCount ? `\n\n${this.i18nText("postConfirmErrors", [sap.errorCount])}` : "");
     MessageBox.confirm(text, {
       title: this.i18nText("postButton"),

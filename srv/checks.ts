@@ -97,6 +97,7 @@ export function buildChecks(
 ): void {
   ctx.checks = [];
   ctx.lines = [];
+  ctx.zeroRatedTaxCodes = null;
   headerChecks(ctx, invoice, master, docs, opts);
   itemChecks(ctx, invoice, items, master, docs, opts);
   taxChecks(ctx, invoice, master, opts);
@@ -144,15 +145,20 @@ function headerChecks(ctx: SapContext, invoice: InvoiceForSap, master: MasterDat
   invoiceDateCheck(out, invoice, po?.PurchaseOrderDate ?? null, opts.today);
 
   if (ctx.available && invoice.invoiceNumber) {
+    const vendor = ctx.duplicateVendor ? `vendor ${ctx.duplicateVendor}` : "any vendor (vendor unknown)";
+    const others = ctx.sameReferenceOtherVendors;
     add(out, "header", ctx.duplicates.length
       ? {
         key: "duplicate", label: "Duplicate check", status: "error", invoiceValue: invoice.invoiceNumber,
         sapValue: ctx.duplicates.map((d) => `${d.SupplierInvoice}/${d.FiscalYear}`).join(", "),
-        message: "An invoice with this supplier reference is already posted in S/4.",
+        message: `An invoice with this supplier reference is already posted in S/4 for ${vendor}.`,
       }
       : {
         key: "duplicate", label: "Duplicate check", status: "ok", invoiceValue: invoice.invoiceNumber, sapValue: "none",
-        message: "No posted S/4 invoice carries this invoice number.",
+        message: `No posted S/4 invoice carries this invoice number for ${vendor}.`
+          + (others.length
+            ? ` The same reference exists for other vendor(s) ${[...new Set(others.map((d) => d.InvoicingParty))].join(", ")} - not a duplicate.`
+            : ""),
       });
   }
 
@@ -467,6 +473,29 @@ function taxChecks(ctx: SapContext, invoice: InvoiceForSap, master: MasterData, 
   }
 
   if (unknown.length) return;
+
+  // Zero-rated PO (every tax code 0%, e.g. ZA V2 "Input VAT Zero Rate"): no
+  // tax is posted, whatever the document prints - S/4 gets gross = net.
+  if (codes.every((c) => known[c].rate === 0)) {
+    ctx.zeroRatedTaxCodes = codes;
+    const net = linesNet(ctx);
+    const printedTax = num(invoice.taxAmount)
+      ?? (taxLines.some((t) => t.taxType !== "WHT") ? taxLines.filter((t) => t.taxType !== "WHT").reduce((s, t) => s + (num(t.taxAmount) ?? 0), 0) : null);
+    const gross = num(invoice.grossAmount);
+    const fromTax = printedTax !== null && Math.abs(printedTax) > 0.05;
+    const charged = fromTax ? printedTax : gross !== null && net !== null ? Math.round((gross - net) * 100) / 100 : 0;
+    const zeroOk = Math.abs(charged) <= 0.05;
+    add(out, "tax", {
+      key: "taxAmount", label: "Tax amount", status: zeroOk ? "ok" : "warn",
+      invoiceValue: fromTax ? fmt(printedTax) : zeroOk ? fmt(0) : `${fmt(charged)} (gross - net)`,
+      sapValue: fmt(0),
+      message: zeroOk
+        ? `No tax: PO tax code ${codes.join(", ")} is 0%.`
+        : `PO tax code ${codes.join(", ")} is 0% - no tax is posted. The invoice's ${fromTax ? "tax" : "gross/net difference"} of ${fmt(charged)} is ignored; S/4 gets gross = net${net !== null ? ` ${fmt(net)}` : ""}.`,
+    });
+    return;
+  }
+
   const noRate = codes.filter((c) => known[c].rate === null);
   if (noRate.length) {
     add(out, "tax", {
@@ -496,6 +525,17 @@ function taxChecks(ctx: SapContext, invoice: InvoiceForSap, master: MasterData, 
     invoiceValue: fmt(invoiced), sapValue: fmt(expected),
     message: ok ? "Invoice tax matches the PO tax codes." : `Tax differs by ${fmt(invoiced - expected)} from what the PO tax codes give.`,
   });
+}
+
+/** Net total of the invoice lines (as posted), or null if a line has no amount. */
+function linesNet(ctx: SapContext): number | null {
+  let net = 0;
+  for (const l of ctx.lines) {
+    const base = l.amount ?? (l.quantity !== null && l.unitPrice !== null ? l.quantity * l.unitPrice : null);
+    if (base === null) return null;
+    net += base;
+  }
+  return Math.round(net * 100) / 100;
 }
 
 function supplierTaxIdCheck(out: SapCheck[], invoice: InvoiceForSap, master: MasterData) {

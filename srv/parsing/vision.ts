@@ -25,6 +25,8 @@ Rules:
   if the document's own numbers don't reconcile, still report what the document says and
   set reconciliationOk to false rather than adjusting the numbers. Set it to null only if
   you don't have all three amounts to check.
+- taxAmount: only a tax amount the document prints. Never compute it as grossAmount - netAmount;
+  use null when no tax amount is printed.
 - items: every line item you can identify, with per-item confidence; unit and materialNumber
   as printed ("" if not printed).
 - paymentTerms: the payment terms exactly as printed (e.g. "Net 30"), "" if none.

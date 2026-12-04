@@ -55,8 +55,13 @@ test("header: currency, future date, date before PO, payment terms disagreement,
   assert.equal(run({ inv: { invoiceDate: null } }).byKey("invoiceDate")?.status, "error");
   const terms = run({ m: { supplier: { ok: true, value: supplier({ company: { CompanyCode: "1010", PaymentTerms: "0001", paymentBlocked: false, deleted: false } }) } } });
   assert.equal(terms.byKey("paymentTerms")?.status, "warn");
-  const dup = run({ ctx: { duplicates: [{ SupplierInvoice: "5100000001", FiscalYear: "2024", DocumentDate: "", InvoiceGrossAmount: 1, DocumentCurrency: "EUR", SupplierInvoiceStatus: "5" }] } });
+  const dup = run({ ctx: { duplicates: [{ SupplierInvoice: "5100000001", FiscalYear: "2024", DocumentDate: "", InvoiceGrossAmount: 1, DocumentCurrency: "EUR", SupplierInvoiceStatus: "5", InvoicingParty: "100001" }] } });
   assert.equal(dup.byKey("duplicate")?.status, "error");
+  assert.match(dup.byKey("duplicate")!.message, /vendor 100001/);
+  // Same reference only from another vendor: not a duplicate.
+  const other = run({ ctx: { sameReferenceOtherVendors: [{ SupplierInvoice: "5100000002", FiscalYear: "2024", InvoicingParty: "200002" }] } });
+  assert.equal(other.byKey("duplicate")?.status, "ok");
+  assert.match(other.byKey("duplicate")!.message, /other vendor\(s\) 200002 - not a duplicate/);
 });
 
 test("items: price deviation warns, over-invoicing errors, arithmetic mismatch warns", () => {

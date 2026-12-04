@@ -88,7 +88,8 @@ model can never trigger a workflow action or a posting through
   (tries the raw number and digits-only), loads PO items, goods receipts
   (101 − 102/122, cancelled ignored), already-invoiced quantity (reversals
   excluded, credit memos subtracted), and posted invoices with the same
-  supplier reference (duplicate check); returns pass/warn/fail checks and a
+  supplier reference for the same vendor - the PO's invoicing party, else its
+  supplier (duplicate check); returns pass/warn/fail checks and a
   suggested invoice-line → PO-item mapping.
 - **Posting** (`postToSap`, `srv/sap-invoice-post.ts`): deep-inserts
   `INVOICE_HEADERSet` with `ITEM` lines through the custom

@@ -198,7 +198,7 @@ and FiscalYear there so you can name those invoices; its ReferenceDocument is th
 material document, not an invoice. Flag invoice lines whose quantity exceeds the open quantity, \
 and price deviations vs. NetPriceAmount / NetPriceQuantity.
 - Duplicate check: look for SupplierInvoices whose SupplierInvoiceIDByInvcgParty equals the \
-invoice number (and same InvoicingParty / gross amount), not reversed.
+invoice number and the same InvoicingParty (the vendor), not reversed. The same reference from another vendor is not a duplicate.
 - Payment/posting status of an S/4 invoice: SupplierInvoiceStatus, PaymentBlockingReason, \
 IsReversed.
 Chain these steps yourself - don't stop to ask permission between lookups.

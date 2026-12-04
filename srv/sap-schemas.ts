@@ -102,6 +102,9 @@ export const SapSupplierInvoice = z.object({
   IsReversed: flag,
   IsReversal: flag,
   SupplierInvoiceIsCreditMemo: flag,
+  // Vendor the invoice was posted for ("" when not selected).
+  InvoicingParty: text,
+  CompanyCode: text,
 });
 
 // --- Business partner (API_BUSINESS_PARTNER) ------------------------------

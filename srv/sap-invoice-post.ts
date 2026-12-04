@@ -134,6 +134,13 @@ export async function postInvoiceViaZfi(
     };
   });
 
+  // Zero-rated PO (all tax codes 0%): post without tax. The header gross is
+  // what S/4 balances against the items + tax, so any gross/net difference
+  // on the document would otherwise be booked as tax.
+  const grossAmount = ctx.zeroRatedTaxCodes
+    ? lines.reduce((s, l) => s + Number(l.ItemAmount), 0)
+    : num(invoice.grossAmount)!;
+
   const today = new Date().toISOString();
   const payload = {
     TranNum: tranNum,
@@ -145,7 +152,7 @@ export async function postInvoiceViaZfi(
     RefDocNo: invoice.invoiceNumber.slice(0, 16),
     CompanyCode: po.CompanyCode,
     Currency: (invoice.currency || po.DocumentCurrency).toUpperCase(),
-    GrossAmount: num(invoice.grossAmount)!.toFixed(2),
+    GrossAmount: grossAmount.toFixed(2),
     Pmnttrms: po.PaymentTerms || "",
     BlineDate: gwDate(invoice.invoiceDate),
     HeaderTxt: `Invoice AI ${invoice.invoiceNumber}`.slice(0, 25),

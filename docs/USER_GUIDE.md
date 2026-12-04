@@ -179,11 +179,16 @@ prepares predictions, so they are ready when you open it.
      **Use prediction**.
    - **Checks**:
      - *Header*: PO, currency, vendor (blocked, name), company code,
-       invoice date, payment terms, duplicate invoice, attachments
+       invoice date, payment terms, duplicate invoice (same reference
+       **and** same vendor; the same reference from another vendor is
+       not a duplicate), attachments
      - *Items*: PO item match, open quantity, price, quantity × price,
        G/L account / cost center valid, timesheet hours
      - *Tax*: tax codes, tax amount, GST split, intra- vs inter-state,
-       supplier tax ID, withholding tax
+       supplier tax ID, withholding tax. If every PO tax code is 0%
+       (e.g. V2 "Input VAT Zero Rate"), the invoice is posted without tax:
+       gross = net, and any tax or gross/net difference on the document is
+       ignored (shown as a warning).
    - **Purchase order**: supplier, invoicing party, company code, payment
      terms, PO date, plant and GR-based invoice verification.
    - **PO items**: ordered / received / invoiced / open quantity and price.
