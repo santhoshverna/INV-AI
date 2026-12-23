@@ -27,13 +27,15 @@ test("zero-rated PO: gross/net difference is not treated as tax", () => {
   // Lines total 1250 (net); document says gross 1500 and prints no tax.
   const { ctx, tax } = run({ netAmount: 1250, taxAmount: null, grossAmount: 1500, taxLines: [] });
   assert.deepEqual(ctx.zeroRatedTaxCodes, ["V2"]);
-  assert.equal(tax?.status, "warn"); // flagged, not an error, and not 250 expected tax
+  // Point 1 + TC08: no tax is calculated (S/4 value 0, not 250), and the
+  // difference is an error that stops the invoice at validation.
+  assert.equal(tax?.status, "error");
   assert.equal(tax?.sapValue, "0.00");
-  assert.match(tax!.message, /V2 is 0% - no tax is posted.*gross\/net difference of 250.00 is ignored.*gross = net 1250.00/);
+  assert.match(tax!.message, /V2 is 0% - no tax may be charged, and none is calculated.*gross\/net difference of 250.00 is not tax.*gross = net 1250.00/);
 });
 
 test("zero-rated PO: printed tax is ignored, no tax is ok", () => {
-  assert.match(run({ netAmount: 1250, taxAmount: 250, grossAmount: 1500, taxLines: [] }).tax!.message, /invoice's tax of 250.00 is ignored/);
+  assert.match(run({ netAmount: 1250, taxAmount: 250, grossAmount: 1500, taxLines: [] }).tax!.message, /invoice's tax of 250.00 is not tax/);
   const clean = run({ netAmount: 1250, taxAmount: 0, grossAmount: 1250, taxLines: [] });
   assert.equal(clean.tax?.status, "ok");
   assert.match(clean.tax!.message, /No tax: PO tax code V2 is 0%/);

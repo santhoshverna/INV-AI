@@ -59,6 +59,19 @@ export const SapPurchaseOrderItem = z.object({
   TaxCode: text,
   Plant: text,
   InvoiceIsGoodsReceiptBased: flag,
+  /** "L" = item deleted, "S" = blocked; "" = active. */
+  PurchasingDocumentDeletionCode: text,
+  /** WEPOS: a goods receipt is expected, so only received quantity can be invoiced. */
+  GoodsReceiptIsExpected: flag,
+});
+
+/** PO pricing condition; ConditionCategory "B" = (planned) delivery costs such as freight. */
+export const SapPurOrdPricingElement = z.object({
+  PurchaseOrderItem: key,
+  ConditionType: text,
+  ConditionCategory: text,
+  ConditionAmount: amount,
+  ConditionInactiveReason: text,
 });
 
 /** Item rows of openPurchaseOrders(), which are matched to their header. */

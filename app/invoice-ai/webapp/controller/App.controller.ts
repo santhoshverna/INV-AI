@@ -1299,8 +1299,13 @@ export default class App extends Controller {
           icon: CHECK_META[worst]?.icon ?? "",
         };
       }),
-      vendorInput: str(d.supplierNumber),
-      vendorHint: predictions ? this.predictionHint(predictions.vendor) + (predictions.vendor.name ? ` · ${predictions.vendor.name}` : "") : "",
+      // No vendor saved yet (prediction not run): fall back to the PO's invoicing party / supplier.
+      vendorInput: str(d.supplierNumber) || str(po?.InvoicingParty || po?.Supplier).replace(/^0+(?=\d)/, ""),
+      vendorHint: predictions
+        ? this.predictionHint(predictions.vendor) + (predictions.vendor.name ? ` · ${predictions.vendor.name}` : "")
+        : !d.supplierNumber && (po?.InvoicingParty || po?.Supplier)
+          ? `${this.i18nText("src_po")} ${po?.PurchaseOrder ?? ""}`
+          : "",
       poInput: str(d.poNumber),
       predictedPo: str(d.predictedPoNumber),
       poHint: d.predictedPoNumber
@@ -1369,13 +1374,10 @@ export default class App extends Controller {
   }
 
   public async onApprove(): Promise<void> {
+    // Net + tax != gross is a blocking error (the backend refuses it too).
     if (this.viewModel.getProperty("/reconciliationOk") === false) {
-      const go = await new Promise<boolean>((resolve) =>
-        MessageBox.warning(this.i18nText("approveUnreconciled"), {
-          actions: [MessageBox.Action.OK, MessageBox.Action.CANCEL],
-          onClose: (a: string | null) => resolve(a === MessageBox.Action.OK),
-        }));
-      if (!go) return;
+      MessageBox.error(this.i18nText("approveUnreconciled"));
+      return;
     }
     const comment = await this.prompt("approve", "Accept", false);
     if (comment !== null) await this.runWorkflowAction("approve", { comment }, "doneApprove");

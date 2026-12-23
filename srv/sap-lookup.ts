@@ -5,7 +5,8 @@ import {
   type AccountAssignment, type SupplierMaster,
 } from "./sap-master.js";
 import {
-  parseSapRow, parseSapRows, SapInvoicePoRef, SapMaterialDocumentItem, SapPurchaseOrder, SapPurchaseOrderItem, SapSupplierInvoice,
+  parseSapRow, parseSapRows, SapInvoicePoRef, SapMaterialDocumentItem, SapPurchaseOrder, SapPurchaseOrderItem, SapPurOrdPricingElement,
+  SapSupplierInvoice,
 } from "./sap-schemas.js";
 
 /**
@@ -47,9 +48,15 @@ export interface SapPoItem {
   TaxCode: string;
   Plant: string;
   grBased: boolean;
+  /** A goods receipt is expected (WEPOS): only received quantity can be invoiced. */
+  grExpected?: boolean;
+  /** Item deleted ("L") or blocked ("S") in S/4: cannot be invoiced. */
+  deleted?: boolean;
   receivedQty: number;
   invoicedQty: number;
-  openQty: number; // to invoice: (GR-based ? received : ordered) - invoiced
+  openQty: number; // to invoice: (GR-based or GR expected ? received : ordered) - invoiced
+  /** Planned delivery costs (freight etc., condition category B) on the PO item, for the full order quantity. */
+  deliveryCosts?: number;
   goodsReceipts: Array<{ MaterialDocument: string; MaterialDocumentYear: string; MaterialDocumentItem: string; qty: number }>;
 }
 
@@ -61,6 +68,8 @@ export interface SapLineCheck {
   unitPrice: number | null;
   amount: number | null;
   poItem: string | null; // suggested / chosen PO item
+  /** Freight / delivery-cost line: not invoiced against a PO item, checked against the PO's planned delivery costs. */
+  deliveryCost?: boolean;
   status: CheckStatus;
   message: string;
 }
@@ -100,6 +109,11 @@ export interface SapContext {
    * tax: gross = net, whatever gross/tax the document prints.
    */
   zeroRatedTaxCodes: string[] | null;
+  /**
+   * Delivery costs (freight) of this invoice: planned on the PO for the
+   * invoiced quantities, charged on the invoice, and the tax code they carry.
+   */
+  deliveryCosts?: { planned: number; invoiced: number; taxCode: string } | null;
   checks: SapCheck[];
   lines: SapLineCheck[];
   // Master data used by the checks (null / [] when unavailable).
@@ -220,6 +234,32 @@ async function remote(name: string) {
   return cds.connect.to(name);
 }
 
+/**
+ * Planned delivery costs (freight, customs, ...) per PO item: the active
+ * pricing conditions of category B. They are statistical on the PO, but the
+ * supplier invoices them and they carry the item's tax code. Best effort: a
+ * failed read returns none rather than failing the whole SAP context.
+ */
+async function loadDeliveryCosts(po: cds.Service, poNo: string): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  try {
+    const rows = parseSapRows("A_PurOrdPricingElement", SapPurOrdPricingElement, await po.run(
+      SELECT.from(`${PO}.A_PurOrdPricingElement`)
+        .columns("PurchaseOrderItem", "ConditionType", "ConditionCategory", "ConditionAmount", "ConditionInactiveReason")
+        .where({ PurchaseOrder: poNo, ConditionCategory: "B" })
+        .limit(500),
+    ));
+    for (const r of rows) {
+      if (r.ConditionCategory !== "B" || r.ConditionInactiveReason || !r.ConditionAmount) continue;
+      const item = stripZeros(r.PurchaseOrderItem);
+      out.set(item, Math.round(((out.get(item) ?? 0) + r.ConditionAmount) * 100) / 100);
+    }
+  } catch (err) {
+    console.warn(`[sap] delivery costs of PO ${poNo} not available:`, sapErrorMessage(err));
+  }
+  return out;
+}
+
 export interface LoadOptions {
   docs?: DocumentFacts;
   priceTolerance?: number;
@@ -239,6 +279,7 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
     duplicateVendor: "",
     sameReferenceOtherVendors: [],
     zeroRatedTaxCodes: null,
+    deliveryCosts: null,
     checks: [],
     lines: [],
     supplier: null,
@@ -276,7 +317,7 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
             .columns(
               "PurchaseOrderItem", "PurchaseOrderItemText", "Material", "OrderQuantity",
               "PurchaseOrderQuantityUnit", "NetPriceAmount", "NetPriceQuantity", "TaxCode", "Plant",
-              "InvoiceIsGoodsReceiptBased",
+              "InvoiceIsGoodsReceiptBased", "PurchasingDocumentDeletionCode", "GoodsReceiptIsExpected",
             )
             .where({ PurchaseOrder: poNo })
             .limit(200),
@@ -298,6 +339,7 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
         ),
       ]);
       const poItems = parseSapRows("A_PurchaseOrderItem", SapPurchaseOrderItem, poItemRows);
+      const deliveryCosts = await loadDeliveryCosts(po, poNo);
       const grItems = parseSapRows("A_MaterialDocumentItem", SapMaterialDocumentItem, grItemRows);
       const invItems = parseSapRows("A_SuplrInvcItemPurOrdRef", SapInvoicePoRef, invItemRows);
 
@@ -344,6 +386,7 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
           }, 0);
         const ordered = p.OrderQuantity ?? 0;
         const grBased = p.InvoiceIsGoodsReceiptBased;
+        const grExpected = p.GoodsReceiptIsExpected;
         const priceQty = p.NetPriceQuantity || 1;
         return {
           PurchaseOrderItem: itemNo,
@@ -357,9 +400,12 @@ export async function loadSapContext(invoice: InvoiceForSap, items: ItemForSap[]
           TaxCode: p.TaxCode,
           Plant: p.Plant,
           grBased,
+          grExpected,
+          deleted: !!p.PurchasingDocumentDeletionCode,
           receivedQty,
           invoicedQty,
-          openQty: (grBased ? receivedQty : ordered) - invoicedQty,
+          openQty: (grBased || grExpected ? receivedQty : ordered) - invoicedQty,
+          deliveryCosts: deliveryCosts.get(itemNo) ?? 0,
           goodsReceipts: grs
             .filter((g) => g.GoodsMovementType === "101")
             .map((g) => ({
@@ -464,15 +510,28 @@ export async function postSupplierInvoice(
   if (!items.length) throw new Error("The invoice has no line items to post.");
 
   const currency = (invoice.currency || po.DocumentCurrency).toUpperCase();
-  const lines = [...items].sort((a, b) => (a.lineNo ?? 0) - (b.lineNo ?? 0)).map((item, i) => {
+  // Freight / delivery-cost lines are not PO goods items (see checks.ts).
+  const freightIds = new Set(ctx.lines.filter((l) => l.deliveryCost).map((l) => l.itemId));
+  const freight = ctx.deliveryCosts?.invoiced ?? 0;
+  if (freight > 0) {
+    throw new Error(
+      `The invoice includes delivery costs (freight) of ${freight.toFixed(2)}. The SAP posting service has no field for delivery-cost`
+      + " amounts, so they would be dropped from the posting - post this invoice in MIRO, or extend the posting service first.",
+    );
+  }
+  const lines = [...items].filter((item) => !freightIds.has(item.ID)).sort((a, b) => (a.lineNo ?? 0) - (b.lineNo ?? 0)).map((item, i) => {
     const poItemNo = item.poItem ? stripZeros(item.poItem) : "";
     const p = ctx.poItems.find((x) => x.PurchaseOrderItem === poItemNo);
     if (!p) throw new Error(`Line ${i + 1} ("${str(item.description)}") is not assigned to a PO item.`);
     const qty = num(item.quantity);
     const amount = num(item.amount) ?? (qty !== null && num(item.unitPrice) !== null ? qty * num(item.unitPrice)! : null);
     if (qty === null || amount === null) throw new Error(`Line ${i + 1} needs a quantity and an amount.`);
-    const gr = p.grBased ? p.goodsReceipts[0] : undefined;
-    if (p.grBased && !gr) throw new Error(`PO item ${p.PurchaseOrderItem} is GR-based but has no goods receipt yet.`);
+    if (p.deleted) throw new Error(`PO item ${p.PurchaseOrderItem} is deleted in S/4 - remove line ${i + 1} ("${str(item.description)}").`);
+    // Always reference a valid (not cancelled) goods receipt when there is
+    // one: left empty, the backend picks any 101 movement of the item,
+    // including one that was cancelled.
+    const gr = p.goodsReceipts[0];
+    if ((p.grBased || p.grExpected) && !gr) throw new Error(`PO item ${p.PurchaseOrderItem} has no goods receipt (none posted, or it was cancelled).`);
     return {
       SupplierInvoiceItem: String(i + 1),
       PurchaseOrder: po.PurchaseOrder,

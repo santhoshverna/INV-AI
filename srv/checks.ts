@@ -8,8 +8,9 @@ import { normTaxId } from "./sap-master.js";
  * loaded SapContext (srv/sap-lookup.ts does the fetching), so the rules are
  * unit-testable without an SAP system.
  *
- * Status semantics: error = must be fixed before posting, warn = mismatch a
- * human should look at, ok = verified, info = could not be checked / FYI.
+ * Status semantics: error = must be fixed before the invoice may leave the
+ * Validator (approve) or be posted - see blockingIssues(); warn = a human
+ * should look at it; ok = verified; info = could not be checked / FYI.
  * "Mismatch" on the dashboards = error or warn.
  */
 
@@ -55,6 +56,27 @@ export function worstStatus(statuses: CheckStatus[]): CheckStatus | null {
   return statuses.reduce((a, b) => (RANK[b] > RANK[a] ? b : a));
 }
 
+/**
+ * The error-status results that stop an invoice: at approval (Validator ->
+ * Verifier) and again right before posting. "SAP unavailable" is left out by
+ * default - approval must not depend on the SAP connection (the posting gate
+ * still needs SAP) - everything else that is an error blocks.
+ */
+export function blockingIssues(ctx: Pick<SapContext, "checks" | "lines">, opts: { includeSystem?: boolean } = {}): string[] {
+  return [
+    ...ctx.checks
+      .filter((c) => c.status === "error" && (opts.includeSystem || c.category !== "system"))
+      .map((c) => `${c.label}: ${c.message}`),
+    ...ctx.lines.filter((l) => l.status === "error").map((l) => `Line ${l.lineNo}: ${l.message}`),
+  ];
+}
+
+/** Legal-form and filler words that say nothing about who the supplier is. */
+const NAME_NOISE = new Set([
+  "ltd", "limited", "pvt", "private", "plc", "llc", "llp", "inc", "incorporated", "co", "company", "corp", "corporation",
+  "gmbh", "ag", "kg", "sa", "sas", "srl", "bv", "nv", "pty", "the", "and", "of", "nig", "nigeria",
+]);
+
 /** Order-insensitive word overlap, for matching names / descriptions. */
 export function similarity(a: string, b: string): number {
   const words = (s: string) => new Set(s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1));
@@ -66,8 +88,25 @@ export function similarity(a: string, b: string): number {
   return hit / Math.max(wa.size, wb.size);
 }
 
+/** Supplier-name similarity, ignoring legal forms ("Ltd", "Pvt", "GmbH", ...). */
+export function nameSimilarity(a: string, b: string): number {
+  const clean = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1 && !NAME_NOISE.has(w)).join(" ");
+  const ca = clean(a);
+  const cb = clean(b);
+  // Names made only of noise words: fall back to the raw comparison.
+  return ca && cb ? similarity(ca, cb) : similarity(a, b);
+}
+
+/** Invoice lines that bill freight / delivery costs rather than PO goods or services. */
+const DELIVERY_COST = /\b(freight|carriage|shipping|haulage|transport(ation)?|logistics? charges?|delivery (charges?|costs?|fees?))\b/i;
+export const isDeliveryCostLine = (item: Pick<ItemForSap, "description" | "poItem">): boolean =>
+  !item.poItem && DELIVERY_COST.test(str(item.description));
+
 export function suggestPoItem(item: ItemForSap, index: number, poItems: SapPoItem[], taken: Set<string>): string | null {
-  if (item.poItem && poItems.some((p) => p.PurchaseOrderItem === stripZeros(item.poItem!))) return stripZeros(item.poItem);
+  if (item.poItem) {
+    // A person assigned it: keep it, or report it - never silently re-map to another item.
+    return poItems.some((p) => p.PurchaseOrderItem === stripZeros(item.poItem!)) ? stripZeros(item.poItem) : null;
+  }
   let best: SapPoItem | undefined;
   let bestScore = 0;
   for (const p of poItems) {
@@ -98,6 +137,7 @@ export function buildChecks(
   ctx.checks = [];
   ctx.lines = [];
   ctx.zeroRatedTaxCodes = null;
+  ctx.deliveryCosts = null;
   headerChecks(ctx, invoice, master, docs, opts);
   itemChecks(ctx, invoice, items, master, docs, opts);
   taxChecks(ctx, invoice, master, opts);
@@ -143,6 +183,7 @@ function headerChecks(ctx: SapContext, invoice: InvoiceForSap, master: MasterDat
   }
 
   invoiceDateCheck(out, invoice, po?.PurchaseOrderDate ?? null, opts.today);
+  amountsCheck(out, invoice);
 
   if (ctx.available && invoice.invoiceNumber) {
     const vendor = ctx.duplicateVendor ? `vendor ${ctx.duplicateVendor}` : "any vendor (vendor unknown)";
@@ -197,13 +238,16 @@ function vendorCheck(out: SapCheck[], invoice: InvoiceForSap, po: NonNullable<Sa
     });
     return;
   }
-  const score = similarity(str(invoice.supplierName), m.SupplierName);
+  const name = str(invoice.supplierName).trim();
+  const score = nameSimilarity(name, m.SupplierName);
   add(out, "header", {
-    key: "vendor", label: "Vendor", status: score >= 0.5 ? "ok" : "warn",
-    invoiceValue: str(invoice.supplierName) || "—", sapValue: `${m.Supplier} ${m.SupplierName}`,
-    message: score >= 0.5
-      ? `Invoice supplier matches S/4 supplier ${m.Supplier}.`
-      : `Invoice supplier name differs from S/4 supplier ${m.Supplier} "${m.SupplierName}".`,
+    key: "vendor", label: "Vendor", status: score >= 0.5 ? "ok" : "error",
+    invoiceValue: name || "—", sapValue: `${m.Supplier} ${m.SupplierName}`,
+    message: !name
+      ? `The invoice shows no supplier name - cannot confirm it is PO supplier ${m.Supplier} "${m.SupplierName}".`
+      : score >= 0.5
+        ? `Invoice supplier matches S/4 supplier ${m.Supplier}.`
+        : `Supplier mismatch: the invoice is from "${name}", but PO ${po.PurchaseOrder} is with S/4 supplier ${m.Supplier} "${m.SupplierName}".`,
   });
 }
 
@@ -250,6 +294,36 @@ function paymentTermsCheck(out: SapCheck[], invoice: InvoiceForSap, po: NonNulla
   });
 }
 
+/** Net + tax = gross on the document itself; otherwise the difference would be posted (or dropped) silently. */
+function amountsCheck(out: SapCheck[], invoice: InvoiceForSap) {
+  const net = num(invoice.netAmount);
+  const gross = num(invoice.grossAmount);
+  const tax = invoiceTax(invoice) ?? 0;
+  if (net === null || gross === null) {
+    add(out, "header", {
+      key: "amounts", label: "Net + tax = gross", status: "warn",
+      invoiceValue: `net ${fmt(net)} / gross ${fmt(gross)}`, sapValue: "",
+      message: `${net === null ? "Net" : "Gross"} amount is missing - the invoice totals cannot be reconciled.`,
+    });
+    return;
+  }
+  const diff = round2(gross - net - tax);
+  const ok = Math.abs(diff) <= 0.01;
+  add(out, "header", {
+    key: "amounts", label: "Net + tax = gross", status: ok ? "ok" : "error",
+    invoiceValue: `${fmt(net)} + ${fmt(tax)} = ${fmt(round2(net + tax))}`, sapValue: `gross ${fmt(gross)}`,
+    message: ok
+      ? "Net plus tax equals the gross amount."
+      : `Net ${fmt(net)} + tax ${fmt(tax)} = ${fmt(round2(net + tax))}, but the invoice gross is ${fmt(gross)} (difference ${fmt(diff)}). Correct the amounts or reject the invoice.`,
+  });
+}
+
+/** Tax the document charges: the header tax amount, else the non-WHT tax lines; null when it states none. */
+function invoiceTax(invoice: InvoiceForSap): number | null {
+  const nonWht = (invoice.taxLines ?? []).filter((t) => t.taxType !== "WHT");
+  return num(invoice.taxAmount) ?? (nonWht.length ? round2(nonWht.reduce((s, t) => s + (num(t.taxAmount) ?? 0), 0)) : null);
+}
+
 function invoiceDateCheck(out: SapCheck[], invoice: InvoiceForSap, poDate: string | null, today: string) {
   const d = str(invoice.invoiceDate).slice(0, 10);
   let status: CheckStatus = "ok";
@@ -277,72 +351,160 @@ function itemChecks(ctx: SapContext, invoice: InvoiceForSap, items: ItemForSap[]
   const out = ctx.checks;
   const taken = new Set<string>();
   const sorted = [...items].sort((a, b) => (a.lineNo ?? 0) - (b.lineNo ?? 0));
+  const freightLines = sorted.filter(isDeliveryCostLine);
+  const goods = sorted.filter((i) => !isDeliveryCostLine(i));
   let expectedNet = 0;
-  let expectedComplete = sorted.length > 0;
+  let expectedComplete = goods.length > 0;
   let unmapped = 0;
+  let plannedFreight = 0; // PO delivery costs for the invoiced quantities
+  let freightTaxCode = "";
+  let goodsIndex = 0;
 
-  sorted.forEach((item, index) => {
-    const poItem = ctx.poItems.length ? suggestPoItem(item, index, ctx.poItems, taken) : null;
-    if (poItem) taken.add(poItem);
-    const p = ctx.poItems.find((x) => x.PurchaseOrderItem === poItem);
+  for (const [index, item] of sorted.entries()) {
     const qty = num(item.quantity);
     const price = num(item.unitPrice);
     const amount = num(item.amount);
+    const base = { itemId: item.ID, lineNo: item.lineNo ?? index + 1, description: str(item.description), quantity: qty, unitPrice: price, amount };
+
+    if (isDeliveryCostLine(item)) {
+      ctx.lines.push({
+        ...base, poItem: null, deliveryCost: true, status: "ok",
+        message: "Delivery costs (freight) - checked against the PO's planned delivery costs, taxed with the PO item's tax code.",
+      });
+      continue;
+    }
+
+    const poItem = ctx.poItems.length ? suggestPoItem(item, goodsIndex, ctx.poItems, taken) : null;
+    goodsIndex++;
+    if (poItem) taken.add(poItem);
+    const p = ctx.poItems.find((x) => x.PurchaseOrderItem === poItem);
     let status: CheckStatus = "ok";
+    const raise = (s: CheckStatus) => { if (RANK[s] > RANK[status]) status = s; };
     const notes: string[] = [];
 
     if (qty !== null && price !== null && amount !== null && Math.abs(qty * price - amount) > Math.max(0.05, Math.abs(amount) * opts.priceTolerance)) {
-      status = "warn";
+      raise("warn");
       notes.push(`Qty × price ${fmt(qty * price)} ≠ line amount ${fmt(amount)}.`);
     }
     if (!p) {
-      if (status === "ok") status = ctx.poItems.length ? "warn" : "info";
-      notes.push(ctx.poItems.length ? "No matching PO item - pick one before posting." : "No PO items to match against.");
+      raise(ctx.poItems.length ? "error" : "info");
+      notes.push(!ctx.poItems.length
+        ? "No PO items to match against."
+        : item.poItem
+          ? `PO item ${stripZeros(item.poItem)} does not exist or is deleted in PO ${ctx.purchaseOrder?.PurchaseOrder ?? ""} - remove this line or assign an open PO item.`
+          : "No matching PO item - the PO has no open item for this line (deleted / cancelled?). Remove the line or assign an open PO item.");
       expectedComplete = false;
       unmapped++;
     } else {
-      if (qty !== null && qty > p.openQty + 1e-6) {
-        status = "error";
-        notes.push(`Qty ${fmt(qty, 3)} exceeds open-to-invoice qty ${fmt(p.openQty, 3)} ${p.unit}.`);
+      const receiptBased = p.grBased || !!p.grExpected;
+      if (p.deleted) {
+        raise("error");
+        notes.push(`PO item ${p.PurchaseOrderItem} is deleted / blocked in S/4 and cannot be invoiced - remove this line.`);
+      } else if (receiptBased && p.receivedQty <= 1e-6) {
+        raise("error");
+        notes.push(`PO item ${p.PurchaseOrderItem} has no goods receipt (none posted, or it was cancelled) - nothing can be invoiced yet.`);
+      } else if (qty !== null && qty > p.openQty + 1e-6) {
+        raise("error");
+        const basis = receiptBased ? `goods-received ${fmt(p.receivedQty, 3)}` : `ordered ${fmt(p.OrderQuantity, 3)}`;
+        notes.push(
+          `Qty ${fmt(qty, 3)} exceeds the open-to-invoice qty ${fmt(Math.max(p.openQty, 0), 3)} ${p.unit} by ${fmt(qty - Math.max(p.openQty, 0), 3)}`
+          + ` (${basis}${p.invoicedQty ? `, ${fmt(p.invoicedQty, 3)} already invoiced` : ""}).`,
+        );
       }
-      if (price !== null && p.unitPrice > 0 && Math.abs(price - p.unitPrice) / p.unitPrice > opts.priceTolerance) {
-        if (status === "ok") status = "warn";
-        notes.push(`Unit price ${fmt(price)} vs PO ${fmt(p.unitPrice)}.`);
+      if (price !== null && p.unitPrice > 0) {
+        const deviation = (price - p.unitPrice) / p.unitPrice;
+        if (deviation > opts.priceTolerance) {
+          raise("error");
+          notes.push(`Unit price ${fmt(price)} exceeds the PO price ${fmt(p.unitPrice)} by ${fmt(price - p.unitPrice)}.`);
+        } else if (deviation < -opts.priceTolerance) {
+          raise("warn");
+          notes.push(`Unit price ${fmt(price)} is below the PO price ${fmt(p.unitPrice)}.`);
+        }
       }
-      if (qty !== null) expectedNet += qty * p.unitPrice;
-      else expectedComplete = false;
+      if (qty !== null) {
+        expectedNet += qty * p.unitPrice;
+        if (p.deliveryCosts && p.OrderQuantity > 0) {
+          plannedFreight += (p.deliveryCosts * Math.min(qty, p.OrderQuantity)) / p.OrderQuantity;
+          freightTaxCode ||= p.TaxCode;
+        }
+      } else expectedComplete = false;
       if (!notes.length) notes.push(`Matches PO item ${p.PurchaseOrderItem}.`);
     }
-    const line: SapLineCheck = {
-      itemId: item.ID,
-      lineNo: item.lineNo ?? index + 1,
-      description: str(item.description),
-      quantity: qty,
-      unitPrice: price,
-      amount,
-      poItem,
-      status,
-      message: notes.join(" "),
-    };
-    ctx.lines.push(line);
-  });
+    ctx.lines.push({ ...base, poItem, status, message: notes.join(" ") });
+  }
+  plannedFreight = round2(plannedFreight);
 
-  if (ctx.purchaseOrder && sorted.length) {
+  // Several lines on the same PO item: each may fit, their sum may not
+  // (e.g. both lines of a 2-item invoice put on the one item that was received).
+  const byPoItem = new Map<string, SapLineCheck[]>();
+  for (const l of ctx.lines) if (l.poItem && !l.deliveryCost) byPoItem.set(l.poItem, [...(byPoItem.get(l.poItem) ?? []), l]);
+  for (const [poItemNo, group] of byPoItem) {
+    const p = ctx.poItems.find((x) => x.PurchaseOrderItem === poItemNo)!;
+    if (group.length < 2 || p.deleted) continue;
+    const total = group.reduce((s, l) => s + (l.quantity ?? 0), 0);
+    if (total <= p.openQty + 1e-6) continue;
+    const lineNos = group.map((l) => l.lineNo).join(", ");
+    for (const l of group) {
+      l.status = "error";
+      l.message = `${l.message === `Matches PO item ${poItemNo}.` ? "" : `${l.message} `}`
+        + `Lines ${lineNos} together invoice ${fmt(total, 3)} on PO item ${poItemNo}, more than its open-to-invoice qty ${fmt(Math.max(p.openQty, 0), 3)} ${p.unit}.`;
+    }
+  }
+
+  if (ctx.purchaseOrder && goods.length) {
     add(out, "item", {
-      key: "poItems", label: "PO item assignment", status: unmapped ? "warn" : "ok",
-      invoiceValue: `${sorted.length} line(s)`, sapValue: `${ctx.poItems.length} PO item(s)`,
+      key: "poItems", label: "PO item assignment", status: unmapped ? "error" : "ok",
+      invoiceValue: `${goods.length} line(s)`, sapValue: `${ctx.poItems.length} PO item(s)`,
       message: unmapped ? `${unmapped} line(s) have no PO item.` : "Every invoice line is assigned to a PO item.",
     });
   }
 
+  // Delivery costs: billed on their own line(s), or folded into the net.
   const net = num(invoice.netAmount);
-  if (ctx.purchaseOrder && expectedComplete && net !== null) {
-    const diff = net - expectedNet;
-    const ok = Math.abs(diff) <= Math.max(0.01, expectedNet * opts.priceTolerance);
+  const goodsTotal = sumOrNull(goods.map((i) => num(i.amount) ?? (num(i.quantity) !== null && num(i.unitPrice) !== null ? num(i.quantity)! * num(i.unitPrice)! : null)));
+  let invoicedFreight = round2(freightLines.reduce((s, i) => s + (num(i.amount) ?? 0), 0));
+  let freightFolded = false;
+  if (!freightLines.length && plannedFreight > 0 && net !== null && goodsTotal !== null) {
+    const residual = round2(net - goodsTotal);
+    if (Math.abs(residual - plannedFreight) <= Math.max(0.05, plannedFreight * opts.priceTolerance)) {
+      invoicedFreight = residual;
+      freightFolded = true;
+    }
+  }
+  freightTaxCode ||= ctx.poItems.find((p) => p.PurchaseOrderItem === ctx.lines.find((l) => l.poItem)?.poItem)?.TaxCode ?? "";
+  ctx.deliveryCosts = { planned: plannedFreight, invoiced: invoicedFreight, taxCode: freightTaxCode };
+  if (ctx.purchaseOrder && (invoicedFreight > 0 || plannedFreight > 0)) {
+    const tol = Math.max(0.05, plannedFreight * opts.priceTolerance);
+    let status: CheckStatus = "ok";
+    let message: string;
+    if (invoicedFreight <= 0) {
+      status = "info";
+      message = `PO ${ctx.purchaseOrder.PurchaseOrder} plans delivery costs of ${fmt(plannedFreight)}; this invoice charges none (they may be billed separately).`;
+    } else if (plannedFreight <= 0) {
+      status = "error";
+      message = `The invoice charges delivery costs of ${fmt(invoicedFreight)}, but PO ${ctx.purchaseOrder.PurchaseOrder} has no planned delivery costs.`;
+    } else if (Math.abs(invoicedFreight - plannedFreight) > tol) {
+      status = "error";
+      message = `Delivery costs ${fmt(invoicedFreight)} differ from the PO's planned ${fmt(plannedFreight)} by ${fmt(invoicedFreight - plannedFreight)}.`;
+    } else {
+      message = `Delivery costs ${fmt(invoicedFreight)}${freightFolded ? " (included in the net amount)" : ""} match the PO; taxed with tax code ${freightTaxCode || "of the PO item"}.`;
+    }
     add(out, "item", {
-      key: "netAmount", label: "Net amount vs PO price", status: ok ? "ok" : "warn",
-      invoiceValue: fmt(net), sapValue: fmt(expectedNet),
-      message: ok ? "Invoice net matches PO price × invoiced quantity." : `Difference of ${fmt(diff)}.`,
+      key: "deliveryCosts", label: "Delivery costs (freight)", status,
+      invoiceValue: fmt(invoicedFreight), sapValue: fmt(plannedFreight), message,
+    });
+  }
+
+  if (ctx.purchaseOrder && expectedComplete && net !== null) {
+    const expected = round2(expectedNet + (invoicedFreight > 0 ? plannedFreight : 0));
+    const diff = net - expected;
+    const ok = Math.abs(diff) <= Math.max(0.01, expected * opts.priceTolerance);
+    add(out, "item", {
+      key: "netAmount", label: "Net amount vs PO price", status: ok ? "ok" : "error",
+      invoiceValue: fmt(net), sapValue: fmt(expected),
+      message: ok
+        ? `Invoice net matches PO price × invoiced quantity${invoicedFreight > 0 ? " plus planned delivery costs" : ""}.`
+        : `Invoice net ${fmt(net)} differs from the PO value ${fmt(expected)} by ${fmt(diff)}.`,
     });
   }
 
@@ -486,12 +648,12 @@ function taxChecks(ctx: SapContext, invoice: InvoiceForSap, master: MasterData, 
     const charged = fromTax ? printedTax : gross !== null && net !== null ? Math.round((gross - net) * 100) / 100 : 0;
     const zeroOk = Math.abs(charged) <= 0.05;
     add(out, "tax", {
-      key: "taxAmount", label: "Tax amount", status: zeroOk ? "ok" : "warn",
+      key: "taxAmount", label: "Tax amount", status: zeroOk ? "ok" : "error",
       invoiceValue: fromTax ? fmt(printedTax) : zeroOk ? fmt(0) : `${fmt(charged)} (gross - net)`,
       sapValue: fmt(0),
       message: zeroOk
         ? `No tax: PO tax code ${codes.join(", ")} is 0%.`
-        : `PO tax code ${codes.join(", ")} is 0% - no tax is posted. The invoice's ${fromTax ? "tax" : "gross/net difference"} of ${fmt(charged)} is ignored; S/4 gets gross = net${net !== null ? ` ${fmt(net)}` : ""}.`,
+        : `PO tax code ${codes.join(", ")} is 0% - no tax may be charged, and none is calculated. The invoice's ${fromTax ? "tax" : "gross/net difference"} of ${fmt(charged)} is not tax: correct the invoice so gross = net${net !== null ? ` ${fmt(net)}` : ""}, or reject it.`,
     });
     return;
   }
@@ -506,16 +668,23 @@ function taxChecks(ctx: SapContext, invoice: InvoiceForSap, master: MasterData, 
   }
   let expected = 0;
   for (const l of ctx.lines) {
+    if (l.deliveryCost) continue; // taxed below with the delivery-cost tax code
     const p = ctx.poItems.find((x) => x.PurchaseOrderItem === l.poItem);
     if (!p) return; // unmapped line - can't compute
     const base = l.amount ?? (l.quantity !== null && l.unitPrice !== null ? l.quantity * l.unitPrice : null);
     if (base === null) return;
     expected += (base * (known[p.TaxCode]?.rate ?? 0)) / 100;
   }
-  const nonWht = taxLines.filter((t) => t.taxType !== "WHT");
-  const invoiced = num(invoice.taxAmount) ?? (nonWht.length ? nonWht.reduce((s, t) => s + (num(t.taxAmount) ?? 0), 0) : null);
+  // Freight is taxed like the goods it ships (the PO item's tax code), as in MIRO.
+  const freight = ctx.deliveryCosts;
+  const freightTax = freight && freight.invoiced > 0 ? round2((freight.invoiced * (known[freight.taxCode]?.rate ?? 0)) / 100) : 0;
+  expected = round2(expected + freightTax);
+  const invoiced = invoiceTax(invoice);
   if (invoiced === null) {
-    add(out, "tax", { key: "taxAmount", label: "Tax amount", status: "warn", invoiceValue: "—", sapValue: fmt(expected), message: "Invoice states no tax amount." });
+    add(out, "tax", {
+      key: "taxAmount", label: "Tax amount", status: "error", invoiceValue: "—", sapValue: fmt(expected),
+      message: `Invoice states no tax amount, but the PO tax code(s) ${codes.map(show).join(", ")} give ${fmt(expected)}.`,
+    });
     return;
   }
   const tol = Math.max(0.05, expected * opts.taxTolerance);
@@ -523,9 +692,14 @@ function taxChecks(ctx: SapContext, invoice: InvoiceForSap, master: MasterData, 
   add(out, "tax", {
     key: "taxAmount", label: "Tax amount", status: ok ? "ok" : "error",
     invoiceValue: fmt(invoiced), sapValue: fmt(expected),
-    message: ok ? "Invoice tax matches the PO tax codes." : `Tax differs by ${fmt(invoiced - expected)} from what the PO tax codes give.`,
+    message: (ok ? "Invoice tax matches the PO tax codes" : `Tax differs by ${fmt(invoiced - expected)} from what the PO tax codes give`)
+      + (freightTax ? ` (incl. ${fmt(freightTax)} tax on delivery costs ${fmt(freight!.invoiced)}).` : "."),
   });
 }
+
+const round2 = (n: number): number => Math.round(n * 100) / 100;
+const sumOrNull = (values: Array<number | null>): number | null =>
+  values.some((v) => v === null) ? null : round2(values.reduce<number>((s, v) => s + v!, 0));
 
 /** Net total of the invoice lines (as posted), or null if a line has no amount. */
 function linesNet(ctx: SapContext): number | null {
@@ -541,15 +715,22 @@ function linesNet(ctx: SapContext): number | null {
 function supplierTaxIdCheck(out: SapCheck[], invoice: InvoiceForSap, master: MasterData) {
   const vat = normTaxId(invoice.supplierVatId);
   const sup = master.supplier;
-  if (!vat) return;
-  if (!sup || !sup.ok || !sup.value) {
+  const known = sup?.ok && sup.value ? sup.value.taxNumbers : null;
+  if (!vat) {
+    // Missing on the document: visible without SAP, and always blocking.
+    add(out, "tax", {
+      key: "vatId", label: "Supplier tax ID", status: "error", invoiceValue: "—", sapValue: known?.join(", ") || "",
+      message: "The supplier's tax ID (VAT / TIN / GSTIN) is missing on the invoice - a tax invoice must state it.",
+    });
+    return;
+  }
+  if (known === null) {
     add(out, "tax", { key: "vatId", label: "Supplier tax ID", status: "info", invoiceValue: str(invoice.supplierVatId), sapValue: "", message: "Supplier tax numbers not available for comparison." });
     return;
   }
-  const known = sup.value.taxNumbers;
   const ok = known.includes(vat);
   add(out, "tax", {
-    key: "vatId", label: "Supplier tax ID", status: !known.length ? "info" : ok ? "ok" : "warn",
+    key: "vatId", label: "Supplier tax ID", status: !known.length ? "info" : ok ? "ok" : "error",
     invoiceValue: str(invoice.supplierVatId), sapValue: known.join(", ") || "none on file",
     message: !known.length ? "No tax number maintained for the supplier." : ok ? "Tax ID matches the supplier master." : "Tax ID on the invoice is not one of the supplier's tax numbers.",
   });

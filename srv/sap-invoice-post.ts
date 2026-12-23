@@ -105,15 +105,28 @@ export async function postInvoiceViaZfi(
 
   const tranNum = newTranNum();
   const aa = accountAssignmentConfig();
-  const lines = [...items].sort((a, b) => (a.lineNo ?? 0) - (b.lineNo ?? 0)).map((item, i) => {
+  // Freight / delivery-cost lines are not PO goods items (see checks.ts).
+  const freightIds = new Set(ctx.lines.filter((l) => l.deliveryCost).map((l) => l.itemId));
+  const freight = ctx.deliveryCosts?.invoiced ?? 0;
+  if (freight > 0) {
+    throw new Error(
+      `The invoice includes delivery costs (freight) of ${freight.toFixed(2)}. The SAP posting service has no field for delivery-cost`
+      + " amounts, so they would be dropped from the posting - post this invoice in MIRO, or extend the posting service first.",
+    );
+  }
+  const lines = [...items].filter((item) => !freightIds.has(item.ID)).sort((a, b) => (a.lineNo ?? 0) - (b.lineNo ?? 0)).map((item, i) => {
     const poItemNo = item.poItem ? stripZeros(item.poItem) : "";
     const p = ctx.poItems.find((x) => x.PurchaseOrderItem === poItemNo);
     if (!p) throw new Error(`Line ${i + 1} ("${str(item.description)}") is not assigned to a PO item.`);
     const qty = num(item.quantity);
     const amount = num(item.amount) ?? (qty !== null && num(item.unitPrice) !== null ? qty * num(item.unitPrice)! : null);
     if (qty === null || amount === null) throw new Error(`Line ${i + 1} needs a quantity and an amount.`);
-    const gr = p.grBased ? p.goodsReceipts[0] : undefined;
-    if (p.grBased && !gr) throw new Error(`PO item ${p.PurchaseOrderItem} is GR-based but has no goods receipt yet.`);
+    if (p.deleted) throw new Error(`PO item ${p.PurchaseOrderItem} is deleted in S/4 - remove line ${i + 1} ("${str(item.description)}").`);
+    // Always reference a valid (not cancelled) goods receipt when there is
+    // one: left empty, the backend picks any 101 movement of the item,
+    // including one that was cancelled.
+    const gr = p.goodsReceipts[0];
+    if ((p.grBased || p.grExpected) && !gr) throw new Error(`PO item ${p.PurchaseOrderItem} has no goods receipt (none posted, or it was cancelled).`);
     return {
       TranNum: tranNum,
       InvItemNo: pad(String(i + 1), 6),

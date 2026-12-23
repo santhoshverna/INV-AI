@@ -43,7 +43,10 @@ test("header: vendor blocked, supplier missing in company code, wrong assigned v
   assert.equal(run({ m: { supplier: { ok: true, value: supplier({ postingBlocked: true }) } } }).byKey("vendor")?.status, "error");
   assert.equal(run({ m: { supplier: { ok: true, value: supplier({ company: null }) } } }).byKey("companyCode")?.status, "error");
   assert.equal(run({ inv: { supplierNumber: "999999" } }).byKey("vendor")?.status, "error");
-  assert.equal(run({ inv: { supplierName: "Totally Different Corp" } }).byKey("vendor")?.status, "warn");
+  // TC12: a supplier mismatch is an error (stops the invoice at validation)...
+  assert.equal(run({ inv: { supplierName: "Totally Different Corp" } }).byKey("vendor")?.status, "error");
+  // ...but legal-form spelling differences are not a mismatch.
+  assert.equal(run({ inv: { supplierName: "GLOBEX SERVICES LIMITED" } }).byKey("vendor")?.status, "ok");
   // Supplier master unreachable -> info, not a failure.
   assert.equal(run({ m: { supplier: { ok: false, error: "404" } } }).byKey("vendor")?.status, "info");
 });
@@ -64,18 +67,26 @@ test("header: currency, future date, date before PO, payment terms disagreement,
   assert.match(other.byKey("duplicate")!.message, /other vendor\(s\) 200002 - not a duplicate/);
 });
 
-test("items: price deviation warns, over-invoicing errors, arithmetic mismatch warns", () => {
+test("items: price above PO errors, below warns, over-invoicing errors, arithmetic mismatch warns", () => {
+  // TC10: invoice price above the PO price -> error.
   const lines = items();
   lines[0].unitPrice = 50;
   lines[0].amount = 1250;
-  const r1 = run({ lines });
-  assert.equal(r1.ctx.lines[0].status, "warn");
-  assert.match(r1.ctx.lines[0].message, /Unit price 50.00 vs PO 45.00/);
+  const r1 = run({ lines, inv: { netAmount: 1375, taxAmount: 261.25, grossAmount: 1636.25 } });
+  assert.equal(r1.ctx.lines[0].status, "error");
+  assert.match(r1.ctx.lines[0].message, /Unit price 50.00 exceeds the PO price 45.00 by 5.00/);
+  const cheaper = items();
+  cheaper[0].unitPrice = 40;
+  cheaper[0].amount = 1000;
+  assert.equal(run({ lines: cheaper }).ctx.lines[0].status, "warn");
 
+  // Point 4 / TC09: qty above the open (GR) quantity -> error naming the excess.
   const over = items();
   over[0].quantity = 30;
   over[0].amount = 1350;
-  assert.equal(run({ lines: over }).ctx.lines[0].status, "error");
+  const r2 = run({ lines: over });
+  assert.equal(r2.ctx.lines[0].status, "error");
+  assert.match(r2.ctx.lines[0].message, /exceeds the open-to-invoice qty 25.000 H by 5.000/);
 
   const arith = items();
   arith[1].amount = 999;
@@ -140,7 +151,10 @@ test("tax: GST split rules and intra/inter-state mismatch", () => {
 
 test("tax: supplier tax ID and withholding tax", () => {
   assert.equal(run().byKey("vatId")?.status, "ok"); // "DE 987654321" normalizes to the master value
-  assert.equal(run({ inv: { supplierVatId: "DE000000000" } }).byKey("vatId")?.status, "warn");
+  assert.equal(run({ inv: { supplierVatId: "DE000000000" } }).byKey("vatId")?.status, "error");
+  // TC18: missing on the invoice -> error, with or without the supplier master.
+  assert.equal(run({ inv: { supplierVatId: null } }).byKey("vatId")?.status, "error");
+  assert.equal(run({ inv: { supplierVatId: "" }, m: { supplier: { ok: false, error: "404" } } }).byKey("vatId")?.status, "error");
   const whtNotSubject = run({ inv: { taxLines: [{ taxType: "WHT", rate: 2, baseAmount: 1250, taxAmount: 25 }] } });
   assert.equal(whtNotSubject.byKey("wht")?.status, "warn");
   const subject = run({ m: { supplier: { ok: true, value: supplier({ withholdingTax: [{ type: "J1", code: "10", subject: true }] }) } } });

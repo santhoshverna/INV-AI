@@ -143,8 +143,25 @@ for example with AI Vision. Drafts and rejected invoices can be deleted
    - Corrected values are marked as 100% confidence.
 3. Click **Save**.
 4. Decide:
-   - **Approve**: sends the invoice to the Verifier. If net + tax does not
-     add up to gross, the app asks you to confirm.
+   - **Approve**: checks the invoice against SAP and sends it to the
+     Verifier. Approval is **refused** while any check is an error. The
+     message lists each error. Fix the data (**Edit**) or reject the
+     invoice. Errors that stop an invoice include:
+     - net + tax does not add up to gross
+     - quantity above the goods-received (open) quantity, also summed
+       over several lines on the same PO item
+     - unit price above the PO price
+     - net amount different from the PO value
+     - supplier name not matching the PO supplier
+     - supplier tax ID missing or not the supplier's
+     - a line with no open PO item (for example, the PO item was deleted
+       or its goods receipt was cancelled)
+     - tax different from what the PO tax codes give (including tax on
+       freight), or tax charged on a 0% PO
+     - a duplicate invoice
+
+     If SAP itself is unreachable, approval is still possible; the same
+     errors then stop the posting.
    - **Reject**: returns it to the Extractor. A reason is required.
 
 **Ask AI**: ask questions about the invoice in plain language, e.g. *"Is this
@@ -182,13 +199,16 @@ prepares predictions, so they are ready when you open it.
        invoice date, payment terms, duplicate invoice (same reference
        **and** same vendor; the same reference from another vendor is
        not a duplicate), attachments
-     - *Items*: PO item match, open quantity, price, quantity × price,
-       G/L account / cost center valid, timesheet hours
+     - *Items*: PO item match (deleted items and items without a goods
+       receipt are errors), open quantity, price, quantity × price, net
+       amount vs PO value, delivery costs (freight) vs the PO's planned
+       delivery costs, G/L account / cost center valid, timesheet hours
      - *Tax*: tax codes, tax amount, GST split, intra- vs inter-state,
-       supplier tax ID, withholding tax. If every PO tax code is 0%
-       (e.g. V2 "Input VAT Zero Rate"), the invoice is posted without tax:
-       gross = net, and any tax or gross/net difference on the document is
-       ignored (shown as a warning).
+       supplier tax ID, withholding tax. Freight is taxed with the tax
+       code of the PO item it belongs to. If every PO tax code is 0%
+       (e.g. V2 "Input VAT Zero Rate"), no tax is calculated. Any tax or
+       gross/net difference on the document is an error, and the invoice
+       cannot be approved or posted until it is corrected.
    - **Purchase order**: supplier, invoicing party, company code, payment
      terms, PO date, plant and GR-based invoice verification.
    - **PO items**: ordered / received / invoiced / open quantity and price.

@@ -360,7 +360,7 @@
           />
           <MessageStrip
             text="{= ${view>/reconciliationOk} === true ? ${i18n>reconciliationOk} : ${i18n>reconciliationFail} }"
-            type="{= ${view>/reconciliationOk} === true ? 'Success' : 'Warning' }"
+            type="{= ${view>/reconciliationOk} === true ? 'Success' : 'Error' }"
             showIcon="true"
             visible="{= ${view>/reconciliationOk} !== null &amp;&amp; ${view>/reconciliationOk} !== undefined }"
             class="aiStrip"

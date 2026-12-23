@@ -119,11 +119,9 @@ test.describe.serial("live SAP: one real invoice from upload to verification", (
     const page = await openApp(browser, "validator");
     await openInvoice(page, fileName);
     await pressButton(page, "Approve");
-    // Only shown when net + tax != gross on the extracted values.
-    const unreconciled = page.locator(".sapMMessageBox").filter({ hasText: "Approve anyway?" });
-    if (await unreconciled.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await press(unreconciled.getByRole("button", { name: "OK" }));
-    }
+    // net + tax != gross now blocks approval: the test invoice must reconcile.
+    const unreconciled = page.locator(".sapMMessageBox").filter({ hasText: "does not add up to the gross amount" });
+    expect(await unreconciled.isVisible({ timeout: 3_000 }).catch(() => false), "test invoice: net + tax != gross - approval is blocked").toBe(false);
     await page.locator(".sapMDialog textarea").fill("e2e live SAP");
     await press(page.locator(".sapMDialog").getByRole("button", { name: "Approve" }));
     await expect(page.locator(".aiDashTitle")).toBeVisible();

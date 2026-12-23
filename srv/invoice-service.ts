@@ -7,7 +7,7 @@ import { HEADER_FIELDS, paymentTermsToDays, type InvoiceExtractionT } from "./pa
 import { getSettings, type AppSettings } from "./settings.js";
 import { loadSapContext, type InvoiceForSap, type ItemForSap, type SapContext } from "./sap-lookup.js";
 import { postInvoiceViaZfi } from "./sap-invoice-post.js";
-import { categoryStatuses, worstStatus } from "./checks.js";
+import { blockingIssues, categoryStatuses, worstStatus } from "./checks.js";
 import { creditLimitMessage, effectiveCreditLimit, fmtCredits, getInvoiceCredits, recordUsage } from "./ai-usage.js";
 import { classifyByRules, classifyWithAi, extractDocumentText, isDocType, timesheetTotalHours } from "./documents.js";
 import { aiChooseWithClaude, predict, type PredictDeps, type PredictionResult } from "./predict.js";
@@ -113,6 +113,13 @@ async function toBuffer(content: unknown): Promise<Buffer> {
   throw new Error(`Unexpected content type from DB: ${Object.prototype.toString.call(content)}`);
 }
 
+/** One readable message for a gate that found blocking check errors. */
+function blockedMessage(what: "approved" | "posted", issues: string[]): string {
+  const shown = issues.slice(0, 8).map((i) => `• ${i}`).join("\n");
+  const more = issues.length > 8 ? `\n• ... and ${issues.length - 8} more` : "";
+  return `The invoice cannot be ${what}: ${issues.length} validation error(s) must be fixed first (correct the data, or reject the invoice).\n${shown}${more}`;
+}
+
 const INV = "invoiceai.Invoices";
 const ITEMS = "invoiceai.InvoiceItems";
 const DOCS = "invoiceai.Documents";
@@ -139,10 +146,18 @@ export default class InvoiceService extends cds.ApplicationService {
       const result = await this.transition(req, Invoices, {
         from: ["pendingValidation"], to: "pendingVerification", action: "approve", role: "Validator",
         comment: (req.data as { comment?: string }).comment,
-        guard: (inv) =>
-          !inv.invoiceNumber || inv.grossAmount === null || inv.grossAmount === undefined
-            ? "Invoice number and gross amount are required before approval."
-            : null,
+        // Errors stop the invoice here, at validation: it never reaches the
+        // Verifier with a known blocking mismatch (qty > GR, price > PO,
+        // amount / tax / supplier mismatch, ...). The Validator corrects the
+        // data or rejects the invoice.
+        guard: async (inv) => {
+          if (!inv.invoiceNumber || inv.grossAmount === null || inv.grossAmount === undefined) {
+            return "Invoice number and gross amount are required before approval.";
+          }
+          const verified = await this.verifyInvoice(inv.ID);
+          const issues = verified ? blockingIssues(verified.ctx) : [];
+          return issues.length ? blockedMessage("approved", issues) : null;
+        },
         set: (user, now) => ({ validatedBy: user, validatedAt: now, sapPostingError: null }),
       });
       // Entry to the Verifier: predict + verify + (maybe) auto-post, after this
@@ -240,7 +255,7 @@ export default class InvoiceService extends cds.ApplicationService {
       role: Role;
       comment?: string;
       commentRequired?: boolean;
-      guard?: (invoice: Record<string, any>) => string | null;
+      guard?: (invoice: Record<string, any>) => string | null | Promise<string | null>;
       set?: (user: string, now: string) => Record<string, unknown>;
     },
   ) {
@@ -252,7 +267,7 @@ export default class InvoiceService extends cds.ApplicationService {
     }
     const comment = opts.comment?.trim();
     if (opts.commentRequired && !comment) return req.error(400, "Please give a reason.");
-    const blocked = opts.guard?.(invoice);
+    const blocked = await opts.guard?.(invoice);
     if (blocked) return req.error(409, blocked);
 
     const now = new Date().toISOString();
@@ -693,6 +708,8 @@ export default class InvoiceService extends cds.ApplicationService {
       if (ctx.duplicates.length) {
         throw new Error(`Already posted in S/4 as ${ctx.duplicates.map((d) => `${d.SupplierInvoice}/${d.FiscalYear}`).join(", ")}.`);
       }
+      const issues = blockingIssues(ctx, { includeSystem: true });
+      if (issues.length) throw new Error(blockedMessage("posted", issues));
       const file = await cds.db.run(SELECT.one.from(INV, id).columns("fileName", "content"));
       const result = await postInvoiceViaZfi(invoice, items, ctx, {
         name: String(file?.fileName ?? ""),
