@@ -59,7 +59,7 @@
       }
     },
     "resources": {
-      "css": [{ "uri": "css/style.css" }]
+      "css": [{ "uri": "css/horizon-emerald.css" }, { "uri": "css/style.css" }]
     }
   }
 }

@@ -213,6 +213,19 @@ hero bar):
   `webapp/css/style.css` around `.aiTabBar`/`.aiShell` for the two fixes
   this required (a missing `flex: 1` on `.aiShell`, and a positioning
   context for `IconTabBar`'s auto-generated wrapper div).
+- **Theme ("Emerald", dark + light):** `webapp/css/style.css` holds the
+  app's own `--ai-*` color tokens (dark block on `:root`, light block on
+  `html.sapUiTheme-sap_horizon`) plus a few hand-tuned `--sap*` values.
+  `webapp/css/horizon-emerald.css` is **generated** by
+  `node scripts/generate-theme-palette.mjs` (UI5 dev server running): it
+  re-tints every blue Horizon variable to emerald at equal luminance, so
+  stock controls (fields, tables, dialogs, buttons) match and keep
+  Horizon's contrast ratios. Horizon's runtime CSS declares those variables
+  with literal values, so overriding a few base colors does not cascade.
+  Re-run the script after a UI5 upgrade. `npx playwright test theme-audit`
+  screenshots every role's screens in both modes and fails on horizontal
+  overflow, a sideways-scrolled column, low idle fps or any leftover
+  stock-Horizon blue.
 
 ## Dev workflow
 

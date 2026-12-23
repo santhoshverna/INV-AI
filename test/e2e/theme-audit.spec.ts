@@ -1,12 +1,14 @@
 import { test, expect, type Page } from "@playwright/test";
-import { closeContexts, closePages, openApp, openInvoice, pageErrors, press, pressButton } from "./helpers";
+import { api, closeContexts, closePages, openApp, openInvoice, pageErrors, press, pressButton } from "./helpers";
 import fs from "node:fs";
 
 /**
  * Theme audit: Dark + Light x desktop/laptop/tablet/phone x dashboard,
- * settings, invoice detail and chat. For each case it checks
+ * settings, invoice detail and chat, plus every role's screens (side panes,
+ * history, dialogs) on desktop and phone. For each case it checks
  *   - no horizontal overflow (nothing sticks out past the viewport),
  *   - smoothness: average fps and worst frame while idle,
+ *   - no stock-Horizon blue left: the emerald theme covers every control,
  * and saves a screenshot to test/e2e/.tmp/theme/ for visual review.
  *
  *   npx playwright test theme-audit
@@ -15,6 +17,8 @@ import fs from "node:fs";
  */
 const OUT = "test/e2e/.tmp/theme";
 const INVOICE = "INV-2024-00931";
+/** A second copy, approved in setup, so the Verifier has an invoice (each role's queue shows only its own). */
+const VERIFIER_INVOICE = INVOICE;
 
 const VIEWPORTS = [
   { name: "desktop", width: 1440, height: 900 },
@@ -54,7 +58,47 @@ async function overflowing(page: Page) {
       }
       if (!clipped) out.push(`${el.tagName.toLowerCase()}.${[...el.classList].slice(0, 3).join(".")} right=${Math.round(r.right)}`);
     }
+    // A container left scrolled sideways: content too wide for it was
+    // scrolled into view (e.g. by a click) and the column now sits shifted.
+    for (const el of Array.from(document.querySelectorAll("#app-root *"))) {
+      if (el.scrollLeft > 0) {
+        out.push(`${el.tagName.toLowerCase()}.${[...el.classList].slice(0, 3).join(".")} scrolled sideways by ${el.scrollLeft}px`);
+      }
+    }
     return out.slice(0, 8);
+  });
+}
+
+/**
+ * Visible elements still painted in stock-Horizon blue (text, icon, fill,
+ * border or focus outline): the emerald theme (css/horizon-emerald.css +
+ * style.css) must re-tint every control. The PDF preview iframe is skipped.
+ */
+async function blueLeftovers(page: Page) {
+  return page.evaluate(() => {
+    const blue = (c: string) => {
+      const m = c.match(/rgba?\(([\d.]+), ([\d.]+), ([\d.]+)(?:, ([\d.]+))?/);
+      if (!m) return false;
+      const [r, g, b, a] = [+m[1], +m[2], +m[3], m[4] === undefined ? 1 : +m[4]];
+      return a > 0.15 && b > 120 && b > r + 50 && b > g + 25;
+    };
+    const out = new Set<string>();
+    for (const el of Array.from(document.querySelectorAll("body *"))) {
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height || r.bottom < 0 || r.top > innerHeight) continue;
+      const cs = getComputedStyle(el);
+      if (cs.visibility === "hidden" || +cs.opacity === 0) continue;
+      const hasText = Array.from(el.childNodes).some((n) => n.nodeType === 3 && n.textContent!.trim());
+      const checks: Array<[string, string]> = [["background", cs.backgroundColor]];
+      if (hasText || el.matches(".sapUiIcon")) checks.push(["color", cs.color]);
+      if (parseFloat(cs.borderTopWidth)) checks.push(["border", cs.borderTopColor]);
+      if (parseFloat(cs.borderLeftWidth)) checks.push(["border-left", cs.borderLeftColor]);
+      if (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth)) checks.push(["outline", cs.outlineColor]);
+      for (const [prop, v] of checks) {
+        if (blue(v)) out.add(`${el.tagName.toLowerCase()}.${Array.from(el.classList).slice(0, 3).join(".")} ${prop} ${v}`);
+      }
+    }
+    return [...out].slice(0, 8);
   });
 }
 
@@ -62,9 +106,12 @@ async function check(page: Page, label: string) {
   await page.waitForTimeout(500);
   const perf = await smoothness(page);
   const overflow = await overflowing(page);
+  const blue = await blueLeftovers(page);
   await page.screenshot({ path: `${OUT}/${label}.png` });
-  console.log(label.padEnd(26), `${perf.fps} fps, worst frame ${perf.worstFrameMs} ms`, overflow.length ? `OVERFLOW ${overflow.join(", ")}` : "");
+  console.log(label.padEnd(34), `${perf.fps} fps, worst frame ${perf.worstFrameMs} ms`,
+    overflow.length ? `OVERFLOW ${overflow.join(", ")}` : "", blue.length ? `BLUE ${blue.join(", ")}` : "");
   expect(overflow, `${label}: horizontal overflow`).toEqual([]);
+  expect(blue, `${label}: stock blue left in the emerald theme`).toEqual([]);
   // Generous bound: headless Chrome on a busy machine is noisy; the old
   // animated backdrop scored 14-17 fps here.
   expect(perf.fps, `${label}: idle fps`).toBeGreaterThanOrEqual(40);
@@ -104,6 +151,15 @@ test.describe.serial("theme audit", () => {
     await page.locator(".sapMDialog textarea").fill("theme audit");
     await press(page.locator(".sapMDialog").getByRole("button", { name: "Submit" }));
     await expect(page.locator(".aiDashTitle")).toBeVisible();
+
+    // A second invoice, approved, so the Verifier has something to open.
+    const inv = await api("extractor", "POST", "uploadInvoice", {
+      fileName: "acme-invoice-00931.pdf", mimeType: "application/pdf",
+      fileContentBase64: fs.readFileSync("samples/acme-invoice-00931.pdf").toString("base64"),
+    });
+    await api("extractor", "POST", `Invoices(${inv.ID})/InvoiceService.parse`, { mode: "local" });
+    await api("extractor", "POST", `Invoices(${inv.ID})/InvoiceService.submitForValidation`, { comment: "theme audit" });
+    await api("validator", "POST", `Invoices(${inv.ID})/InvoiceService.approve`, { comment: "theme audit" });
   });
 
   for (const mode of ["dark", "light"] as const) {
@@ -134,6 +190,72 @@ test.describe.serial("theme audit", () => {
         await page.locator(".aiDashTitle").waitFor();
       }
       expect(pageErrors(page)).toEqual([]);
+    });
+  }
+
+  const SCREENS = [VIEWPORTS[0], VIEWPORTS[3]]; // desktop + phone
+
+  /** Clicks each side-pane option (Invoice / SAP data / Attachments) and checks it. */
+  async function sidePanes(page: Page, at: (s: string) => string) {
+    const sw = page.locator(".aiSidePaneSwitch").filter({ visible: true }).first();
+    for (const pane of ["Invoice", "SAP data", "Attachments"]) {
+      const btn = sw.locator(".sapMSegBBtn").filter({ hasText: pane });
+      if (!(await btn.count())) continue;
+      await btn.first().click();
+      await page.locator(".aiSapLoading").waitFor({ state: "hidden" }).catch(() => undefined);
+      if (pane === "Invoice") {
+        // Let the browser's PDF viewer finish its first render before measuring fps.
+        const frame = page.locator("iframe.aiDocFrame").filter({ visible: true }).first();
+        await frame.waitFor().catch(() => undefined);
+        await page.waitForTimeout(2500);
+      } else {
+        await page.waitForTimeout(800);
+      }
+      await check(page, at(`pane-${pane.toLowerCase().replace(/ /g, "")}`));
+    }
+  }
+
+  for (const mode of ["dark", "light"] as const) {
+    test(`${mode} theme: every role's screens`, async ({ browser }) => {
+      for (const vp of SCREENS) {
+        const at = (screen: string) => `${mode}-${vp.name}-${screen}`;
+
+        // Extractor: queue, upload area, an invoice (read-only once submitted).
+        const ex = await openApp(browser, "extractor");
+        await switchTheme(ex, mode);
+        await ex.setViewportSize(vp);
+        await check(ex, at("extractor-dashboard"));
+        await openInvoice(ex, INVOICE);
+        await check(ex, at("extractor-detail"));
+        await ex.close();
+
+        // Validator: detail, side panes, history, approve dialog.
+        const va = await openApp(browser, "validator");
+        await switchTheme(va, mode);
+        await va.setViewportSize(vp);
+        await openInvoice(va, INVOICE);
+        await sidePanes(va, (s) => at(`validator-${s}`));
+        await va.getByRole("tab", { name: /History/ }).filter({ visible: true }).first().click();
+        await va.waitForTimeout(800);
+        await check(va, at("validator-history"));
+        await pressButton(va, "Approve");
+        await va.locator(".sapMDialog textarea").waitFor();
+        await check(va, at("validator-approve-dialog"));
+        await va.keyboard.press("Escape");
+        await va.locator(".sapMDialog").waitFor({ state: "hidden" });
+        expect(pageErrors(va)).toEqual([]);
+        await va.close();
+
+        // Verifier: queue, detail with the SAP pane (SAP is not connected in this suite).
+        const ve = await openApp(browser, "verifier");
+        await switchTheme(ve, mode);
+        await ve.setViewportSize(vp);
+        await check(ve, at("verifier-dashboard"));
+        await openInvoice(ve, VERIFIER_INVOICE);
+        await sidePanes(ve, (s) => at(`verifier-${s}`));
+        expect(pageErrors(ve)).toEqual([]);
+        await ve.close();
+      }
     });
   }
 });
